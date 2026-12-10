@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  guards:
+    name: Engineering guards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ci/check_engineering_guards.sh
+
+  core-tests:
+    name: Swift package tests
+    needs: guards
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+      - name: swift test (all packages)
+        run: |
+          for pkg in Packages/*/; do
+            [ -f "$pkg/Package.swift" ] || continue
+            echo "::group::$pkg"
+            (cd "$pkg" && swift test --parallel)
+            echo "::endgroup::"
+          done
+
+  lint:
+    name: SwiftFormat lint
+    continue-on-error: true  # 先观察存量告警，清零后改为阻塞
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install swiftformat
+      - run: swiftformat --lint --swiftversion 6.0 Apps Packages
+
+  build-apps:
+    name: Build ${{ matrix.scheme }}
+    needs: core-tests
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: HealthExportIOS
+            destination: generic/platform=iOS Simulator
+          - scheme: HealthExportMac
+            destination: generic/platform=macOS
+          - scheme: HealthExportWatch
+            destination: generic/platform=watchOS Simulator
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: xcodebuild (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project HealthExport.xcodeproj \
+            -scheme "${{ matrix.scheme }}" \
+            -destination "${{ matrix.destination }}" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            | tail -n 200

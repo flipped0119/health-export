@@ -1,0 +1,112 @@
+# 架构评审与迭代路线（2026-12）
+
+> 输入：`ARCHITECTURE.md`、现有代码（`HealthExportCore` 约 580 行 + 1 个测试文件）、竞品调研 `docs/research/competitors-2026-12.md`。
+> 本文是对 `ARCHITECTURE.md` 的评审与细化；落地后把结论回写进 `ARCHITECTURE.md`，本文保留为决策记录。
+
+## 1. 现状评审
+
+### 1.1 做得对的
+
+- 平台能力表与「Core 不 import HealthKit/SwiftUI」边界正确，且有 `ci/check_engineering_guards.sh` 静态守卫。
+- 「先送达再推进游标」不变量已在 `ExportCoordinator` 实现并有测试。
+- 凭据只存 `credentialRef`，`HTTPTransport` / `CredentialProvider` 可注入，测试不碰网络。
+- `project.yml` + `.gitignore` 已排除工程文件与签名材料。
+
+### 1.2 问题（按严重度）
+
+| # | 严重度 | 位置 | 问题 | 建议 |
+| --- | --- | --- | --- | --- |
+| P1 | 高 | `ExportAutomation`、`ExportFormat` 等 | 用合成 `Codable`：新增字段时旧数据缺 key 直接解码失败；枚举遇未知值抛错。**违反 CLAUDE.md「持久化 Codable 向前/向后兼容」** | 手写 `init(from:)`，所有字段 `decodeIfPresent ?? 默认`；枚举实现 `unknown(String)` 降级或 `RawRepresentable` + fallback；加「旧 JSON 夹具」回归测试 |
+| P2 | 高 | `ExportCoordinator.run` | actor 在 `await` 处可重入：同一自动化被后台投递与 BGTask 同时触发时会**重复发送且游标竞争**（后写覆盖先写，可能回退） | 每个 automation 一把 in-flight 锁（`[UUID: Task]`），重复触发合并到同一个 Task；游标保存用 CAS（`expected previous`） |
+| P3 | 高 | 增量语义 | `SyncAnchor` 只适合原始样本；对 `aggregation = hour/day`，当前桶未封口时推进游标会**永久漏掉桶内后续数据** | 拆成 `SampleAnchor`（HKQueryAnchor）与 `WindowCursor`（最后一个已封口桶的结束时间）；开窗桶重复发送，靠幂等键去重 |
+| P4 | 中 | `RESTWebhookDestination` | ① 允许 `http` 且会带 Bearer → 明文泄露 token；② `extraHeaders` 可覆盖 `Authorization`/`Content-Type`；③ 错误不分可重试/不可重试；④ 无幂等键；⑤ 无分片 | http 仅在无凭据或显式「局域网例外」时允许；保留头名单；`DeliveryError.retryable/permanent`；`Idempotency-Key: <automationID>-<batchHash>`；按字节分片 |
+| P5 | 中 | `ExportCoordinator` | `isEnabled`、`wifiOnly` 未生效；错误用 `String(describing:)` 进日志，可能带出 URL 查询串里的密钥 | 约束检查前置为 `RunPolicy`（注入网络/电量状态）；`errorMessage` 改为结构化 `ExportErrorCode` + 脱敏摘要 |
+| P6 | 中 | `HealthExportSerializer` | CSV 丢弃训练；未防 CSV 公式注入（`=`,`+`,`-`,`@` 开头）；`ISO8601DateFormatter` 丢小数秒且固定 UTC，日聚合对用户「当天」有歧义；`schemaVersion` 不是 HAE 字段，「HAE 兼容」声明不可验证 | 序列化器拆成 `ExportEncoder` 协议 + 每种格式一个实现；CSV 单元格前缀 `'` 转义；时间带时区偏移；HAE 兼容另设 `haeV2` 编码器，用真实样本夹具做 golden test |
+| P7 | 低 | `project.yml` / Info.plist | watchOS App 没有 `WKApplication`/伴随声明是否满足 watchOS 11 独立安装需要确认；Release 与 Debug 共用同一 xcconfig；`deploymentTarget` 与 Package 平台版本两处维护 | Release 单独 xcconfig（关闭 testability 等）；版本号以 `Config.defaults.xcconfig` 为单一来源 |
+| P8 | 低 | 工程 | 无 CI、无 PR/Issue 模板、无 lint；`ARCHITECTURE.md` 写「iPadOS 17+」与部署目标 18.0 不一致 | 本分支落地 CI 与模板；文档统一为 18.0 |
+
+## 2. 目标模块划分
+
+依赖方向单向向下，括号内为可依赖的平台框架。
+
+```text
+Apps/{iOS,macOS,watchOS}          组合根：依赖注入、场景、Info.plist/entitlements
+        │
+        ▼
+HealthExportUI        (SwiftUI)   设计系统 Tokens、通用组件、自动化编辑器、运行时间线、载荷预览
+        │
+        ├────────────► HealthExportFeatures（按需拆）  ManualExport / Automations / History / Settings 的 ViewModel
+        ▼
+HealthExportSync      (BackgroundTasks, WatchConnectivity, CloudKit)
+                                  Scheduler 协议 + BGTask/WKRefresh 实现、配置与快照同步、离线重试队列持久化
+HealthExportHealthKit (HealthKit) HealthKitDataSource、类型目录、统计查询、Observer + 后台投递、锚点序列化
+HealthExportDestinations (Network, Security)
+                                  Keychain CredentialProvider、HA（REST /api/states 或 webhook）、MQTT、文件/iCloud Drive、WebDAV/S3
+        │
+        ▼
+HealthExportCore      (Foundation only)
+                                  领域模型、编码器（HAE v2 / JSON / CSV / GPX）、ExportDestination/Scheduler/DataSource 协议、
+                                  ExportCoordinator、RunPolicy、重试策略、DestinationRegistry、内存实现
+```
+
+### 关键设计决策
+
+1. **SwiftPM 本地包 + XcodeGen，不上 Bazel/Tuist**：模块数预计 ≤ 8，SwiftPM 已能由编译器强制边界；Telegram 的 Bazel 收益在数百模块时才成立。
+2. **目标端注册表（借鉴 Persona 的 module registry）**：`DestinationRegistry` 按 `ExportDestinationKind` 注册工厂与配置 schema，UI 根据 schema 渲染表单；新增目标端不改壳层与编辑器。
+3. **配置与密钥分离**：`ExportAutomation` 可经 CloudKit 同步到 macOS/watchOS；密钥只在 Keychain（同步需显式开启 iCloud Keychain 访问组），macOS 编辑后由用户在 iPhone 端确认授权。
+4. **投递语义 = at-least-once + 接收端幂等**：游标 CAS、按片确认、幂等键。不追求 exactly-once。
+5. **设计系统集中（借鉴 TelegramPresentationData）**：颜色/间距/字体 Token 与文案集中在 `HealthExportUI/DesignSystem`，各平台只做布局差异（iPhone Tab、iPad/Mac `NavigationSplitView`、watch 列表）。
+6. **调度抽象**：Core 只定义 `TriggerSource`（backgroundDelivery / bgTask / manual / shortcut / watchWorkoutEnded / remote），平台层决定何时调用 `ExportCoordinator.run`；运行历史记录触发源，向用户解释「为何没按时跑」。
+
+### UI 信息架构
+
+| 平台 | 导航 | 页面 |
+| --- | --- | --- |
+| iPhone | TabView：导出 / 自动化 / 历史 / 设置 | 自动化编辑器四段：目标 → 数据 → 格式与聚合 → 触发；顶部「测试发送」 |
+| iPad / macOS | `NavigationSplitView`：侧栏自动化列表 → 详情（编辑）→ 检查器（载荷预览 + 最近运行） | macOS 额外：菜单栏状态、本地导出、接收端连通性测试 |
+| watchOS | 列表：自动化状态 + 「立即同步」 | 训练结束触发、离线队列条数 |
+
+## 3. 分阶段路线
+
+### MVP（M1）：iPhone 手动导出 + 单 REST 自动化前台运行
+
+- 交付：P1/P2/P3/P6 修复；`HealthExportHealthKit`（授权、20 个常用指标、统计查询、训练+路线）；iPhone 手动导出 JSON/CSV/GPX 到分享面板；单条 REST 自动化可「立即运行 / 测试发送」。
+- 验收：
+  - `swift test` 覆盖：旧版 JSON 配置解码、并发重复触发只发送一次、开窗桶不漏数据、CSV 注入转义；Core 行覆盖率 ≥ 80%。
+  - 真机 30 天数据手动导出 < 5 s，JSON 能被一个现有 HAE 接收端（如 apple-health-ingester）原样解析。
+  - CI 全绿：guards、swift test、iOS/macOS/watchOS 三个 scheme 无签名构建。
+
+### v1（M2）：可靠后台自动化
+
+- 交付：Keychain 凭据；`HKObserverQuery` + 后台投递 + `BGAppRefreshTask`；HA、MQTT、iCloud Drive 目标；持久化重试队列（指数退避，4xx 暂停）；运行历史时间线；App Intents（「立即同步」）。
+- 验收：
+  - 断网 24 h 恢复后数据零丢失、按幂等键零重复（集成测试 + mock 接收端）。
+  - 真机连续 7 天后台运行，日均成功运行 ≥ 12 次，失败均有分类原因。
+  - 日志与导出中扫描不到任何 token / 完整 URL 查询串。
+
+### v2（M3）：多端协同与扩展
+
+- 交付：CloudKit 同步配置与运行状态到 macOS / watchOS；macOS 控制台 + 菜单栏；watchOS 训练结束触发；删除传播（tombstone）；FIT、InfluxDB line protocol；iPad 区间回补。
+- 验收：
+  - macOS 修改配置后 iPhone 60 s 内生效（前台），密钥不出 Keychain。
+  - 「关闭所有可选目标端模块仍可构建运行」（模块化验收）。
+  - 回补 1 年分钟级心率不 OOM（峰值内存 < 200 MB），按片断点续传。
+
+## 4. CI 设计（`.github/workflows`）
+
+| Workflow | 触发 | Job |
+| --- | --- | --- |
+| `ci.yml` | PR、push main | `guards`（ubuntu，静态守卫 + 文件行数检查）→ `core-tests`（macOS，`swift test --parallel`，各 Package）→ `lint`（SwiftFormat lint，宽松起步）→ `build-apps`（macOS，xcodegen 生成后对 iOS 模拟器/macOS/watchOS 模拟器做 `CODE_SIGNING_ALLOWED=NO` 构建，矩阵） |
+| `secret-scan.yml` | PR、push | gitleaks 扫描（用仓库已有 `.gitleaks.toml`），PR 时扫全历史 |
+| `release.yml` | 推 `v*` tag | 跑完整 CI → 生成 Release Notes 草稿；归档/上传 TestFlight 需要签名密钥，等配置 Secrets 后再启用（当前仅占位，不含任何密钥） |
+
+约定：`concurrency` 取消同分支旧运行；Xcode 版本在 workflow 中显式选择；所有第三方 Action 用主版本 tag，后续可改为 SHA 钉住。
+
+## 5. 开发 Workflow
+
+- **分支**：`main` 受保护、只接受 PR（squash merge）；分支名 `feat/`、`fix/`、`chore/`、`docs/`、`refactor/`；大改动用 worktree。
+- **提交**：Conventional Commits（`feat(core): ...`），scope 取模块名。
+- **PR**：模板强制勾选：测试已补（正常/失败/取消/边界）、`bash ci/run_all_tests.sh` 通过、Codable 兼容、隐私检查（无内网地址/个人路径/密钥）。
+- **Issue**：Bug / Feature 两个表单模板，Bug 要求平台与系统版本、复现、脱敏日志；空白 issue 关闭。
+- **CODEOWNERS**：全仓库默认维护者；`ci/`、`.github/`、`project.yml`、`Apps/*/Info.plist`（TCC 文案）单列，便于后续加审阅人。
+- **Release**：语义化版本；`MARKETING_VERSION` 在 `Config.defaults.xcconfig` 单一来源；流程 = 更新版本号 PR → 合入 → 打 `vX.Y.Z` tag → `release.yml` 产出草稿 → 人工发布 / 上传 TestFlight。
