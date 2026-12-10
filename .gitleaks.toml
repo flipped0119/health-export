@@ -1,0 +1,10 @@
+# gitleaks 配置：仅按具体误报值放行，不按目录放行。
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "UserDefaults / Keychain key prefixes for Health Export"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^healthexport\.[a-z0-9_.]+$''']

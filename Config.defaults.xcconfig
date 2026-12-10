@@ -1,0 +1,8 @@
+// Project defaults; copy Config.xcconfig.example to Config.xcconfig (gitignored) for signed builds.
+HEALTHEXPORT_BUNDLE_ID = io.healthexport.ios
+HEALTHEXPORT_MAC_BUNDLE_ID = io.healthexport.macos
+HEALTHEXPORT_WATCH_BUNDLE_ID = io.healthexport.ios.watchkitapp
+HEALTHEXPORT_APP_GROUP = group.io.healthexport
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+#include? "Config.xcconfig"
