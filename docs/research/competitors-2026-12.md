@@ -87,3 +87,87 @@
 - [DeepWiki: Telegram-iOS](https://deepwiki.com/peter-iakovlev/Telegram-iOS)
 - [nwverse/persona – iOS 文档](https://github.com/nwverse/persona/blob/main/docs/apple/ios.md)
 - [nwverse/persona issue #13432](https://github.com/nwverse/persona/issues/13432)
+
+---
+
+# 第二轮深挖（2026-12-10）
+
+> 在第一轮基础上补充：官方帮助中心与 issue 跟踪、App Store 新版描述、HA 生态新动向、同步类 App 用户反馈。标注「公开资料」的条目未实际购买验证。
+
+## 6. 逐个产品补充
+
+| 产品 | 新发现（信息架构 / 机制 / 定价 / 痛点） |
+| --- | --- |
+| **Health Auto Export** | 帮助中心明确：设备**必须解锁**才能读健康数据；频率只是「期望节奏」不保证；需开后台 App 刷新、关低电量模式；「提醒通知」本身不运行自动化，只提供 *Open & Sync* 按钮。自动化需 Premium 订阅。GitHub 公开 issue：#61「Since Last Sync」**永久漏掉回填（back-dated）样本**（如静息心率），#56 第三方 App 回填历史数据后，开启 Summarize 的增量同步只更新同步当天的汇总，下游历史永久过期；#59 Oura 数据重复；#49 Shortcuts 动作失败；#25 自动化导出不含 GPX。App Store 评价：错误信息无帮助、历史训练不同步。|
+| **HealthSave**（新进入者） | 导出 CSV/JSON/PDF；Server Sync 到自建 API / HA；无账号、无分析。免费层限 7 天范围、手动同步；Pro 买断 US$24.99 解锁自动同步。官方说明「尽力而为，约 1–5 分钟，是持久记录不是实时流」。**公开接收端协议**（`POST /api/apple/batch`），配套 Observatory 服务端（TimescaleDB + Grafana，核心 ELv2、协议/SDK Apache-2.0），`pair` 命令打印 URL+API key 后在 App 设置里填。|
+| **Health Data AI Analyzer**（原 Health Data Export & AI Analyzer） | 全历史导出 CSV/JSON/XML，AirDrop 到 Mac 伴侣 App 做本地 AI 分析；发给云端模型前逐次同意、只发摘要。US$4.99 买断 + 内购/Pro；iOS 18+。近期加入 Dropbox、WebDAV/Nextcloud、REST、HA 投递，**多设备去重**、Mac 本地 API。说明「导出→分析」与「同步」正在合流。|
+| **Apple 官方 export.zip** | 包含 `export.xml`（Record 平铺）、`export_cda.xml`（临床 CDA）、`electrocardiograms/`、`workout-routes/*.gpx`。5–10 年数据解压 200–500 MB、数百万到近千万条 Record；iOS 16 起 DTD 变化导致严格解析器报错；分享面板偶发**截断**；全树解析 OOM。无增量、无 schema、只能手动。→ 我们的「一次性全量导出」必须流式写、分片、可校验（条数/哈希），并提供 export.xml **导入**（迁移老数据）作为 v2 选项。|
+| **HealthFit** | 训练专用；导出到 25+ 平台（Strava、TrainingPeaks、Garmin Connect…）及 FIT/GPX/Google Sheets；在「More」页按平台设手动/自动；批量回传多年训练「5 次点击」；修正 Apple Watch 暂停导致的 Strava 距离/配速错误。买断低价，口碑好；早期被抱怨无自动、偶发上传失败。→ 证明「按目标端配置 + 批量回补」是高价值交互。|
+| **Simple Health Export CSV / QS Access / Health Export CSV** | 一次性导出类：免费/买断；痛点集中在原始记录过大、聚合时间戳恒为 00:00（时区）、无训练、无自动化，QS Access 已多年不更新。|
+| **HA 官方 Companion App 2026.11** | 新增 **Apple Health Sensors**：设置→Companion app→Sensors 逐项启用，只上报「今天」的值（如 `sensor.exercise_time`）。→ HA「今日数值」场景被官方免费覆盖，我们不应再把「HA 今日传感器」当卖点，而应做**历史回补、训练、聚合、多目标**。|
+| **开源 HA 生态**（Life Dashboard、HealthSync、Health Assist、Health Hook、Halthy、Hozz、Health Relay） | 共同特征：HACS/Marketplace 集成 + iOS App、QR/配对、HMAC 签名、本地推送无云、全量回补；Health Hook 每次载荷附带最近 7 天以自愈漏发；Halthy/Health Assistant Link 支持**反向写回** HealthKit。大多需自签/TestFlight，类型覆盖 28–74 种。|
+
+## 7. 功能对比矩阵（第二轮，● 有 ◐ 部分/付费 ○ 无）
+
+| 能力 | HAE | HealthSave | AI Analyzer | HealthFit | 一次性导出类 | HA Companion | 开源 HA 系 | **本项目目标** |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 全历史一次性导出 | ● | ◐(Pro) | ● | ◐(训练) | ● | ○ | ◐ | ●（流式、分片、可校验）|
+| 自动后台同步 | ◐(订阅) | ◐(买断) | ◐ | ● 训练 | ○ | ● 今日值 | ● | ●（免订阅墙）|
+| REST/Webhook | ◐ | ● | ● | ○ | ○ | — | ● | ● |
+| HA / MQTT | ◐ | ● | ◐ | ○ | ○ | ● | ● | ● |
+| InfluxDB / 时序库 | 接收端生态 | Observatory | ○ | ○ | ○ | ○ | ◐ | v2 |
+| 云盘 / WebDAV | ● | ○ | ● | ● | 分享面板 | ○ | ○ | v1 iCloud，v2 WebDAV |
+| 训练 FIT/GPX | ◐(自动化无 GPX) | ○ | ○ | ● | ◐ | ○ | ◐ | MVP GPX，v2 FIT |
+| 回填/修订感知 | ✗（#56/#61） | 未知 | 去重 | — | — | ✗ | ◐(7 天重发) | ●（锚点 + 修订窗口）|
+| 删除传播 | ✗ | 未知 | ✗ | ✗ | ✗ | ✗ | ✗ | v2 tombstone |
+| 载荷签名 / 幂等 | ✗ | API key | ✗ | — | — | HA token | HMAC | 幂等键 + 可选 HMAC |
+| 公开接收端协议 / 参考服务端 | 文档 | ● | ◐ | — | — | — | ● | ●（规范 + 参考实现）|
+| macOS 伴侣 | ● | ○ | ● | ○ | ○ | ● | ○ | v2 |
+| watchOS | ○ | ○ | ○ | ● | ○ | ◐ | ○ | v2 |
+| 运行历史 / 可解释失败 | ◐ | ◐ | ○ | ◐ | — | ○ | ○ | ● 时间线 + 错误分类 |
+| 定价 | 订阅 | 买断 $24.99 | 买断 $4.99+Pro | 买断 | 免费/买断 | 免费 | 开源 | 待定（倾向买断/开源核心）|
+
+## 8. 界面结构对比
+
+| 产品 | 一级导航 | 导出/配置流程 | 目标端配置 | 自动化 | 错误/历史 |
+| --- | --- | --- | --- | --- | --- |
+| HAE | Tab：手动导出 / 自动化 / 设置 | 单页长表单，平铺 10+ 项 | 在自动化内按类型填 URL/Header | 列表 + 每条频率 | 每条只显示最近一次；错误文案笼统 |
+| HealthSave | 导出主页 + 设置→Server Sync | 选范围→格式→导出 | 设置页一处填 URL + API key（配对命令打印）| 全局一个开关 | 「Sync New Data」手动按钮 + 状态 |
+| AI Analyzer | 导出 / 图表 / 分析（Mac 侧）| 全量导出→AirDrop | 设置里加 Dropbox/WebDAV/REST/HA | 弱 | — |
+| HealthFit | Tab：训练列表 / 统计 / More | 按训练逐条或批量 | More 页按平台连接，各自手动/自动 | 按平台开关 | 每条训练显示已上传平台徽标 |
+| HA Companion | 设置→传感器列表 | 无导出 | 隐含（已连接的 HA）| 逐传感器开关 | 无 |
+
+**提炼**：①「目标端」是一级概念（HealthFit、HealthSave）比「自动化」更好理解；②每条数据/训练上的「已送达到哪些目标」徽标是最直观的状态；③配对（扫码/命令打印凭据）显著降低配置错误。
+
+## 9. 同步/备份类 App 借鉴（Möbius Sync / Synctrain，基于 Syncthing）
+
+- iOS 后台节奏由系统决定（约 5–15 分钟，首日可能 24 h 不触发），并会在长期不打开后冻结；用户最大不满是**状态显示「已同步」但实际停在上次打开时**。
+- 社区自救：Shortcuts「打开 App 等 15 秒再切回」；Synctrain 原生提供 Shortcuts 动作与「推一下」模式而口碑更好。
+- 冲突：Syncthing 生成 `*.sync-conflict-*` 文件，用户希望 App 内对比并「保留最新」。
+- **借鉴**：状态永远显示「最后一次**实际**成功时间 + 落后多少数据」而非「已同步」；超过阈值未运行发本地通知；提供 App Intents（立即同步、查询状态）供自动化；对「同一时间窗被修订」采用确定性覆盖（最新修订胜）并在历史里可见。
+
+## 10. 痛点 → 差异化机会
+
+| # | 用户痛点（来源） | 我们的机会 |
+| --- | --- | --- |
+| D1 | 回填/补录数据被增量同步永久漏掉（HAE #56/#61）| 原始样本用 `HKAnchoredObjectQuery` 锚点（天然覆盖回填）；聚合指标维护「受影响桶」集合：新样本落入已封口桶时重新计算并重发该桶 → **修订感知聚合** |
+| D2 | 「已同步」不可信、频率不保证（HAE 文档、Möbius 评价）| 诚实状态：上次实际运行、触发源、积压量；超期提醒；Shortcuts/App Intents 兜底 |
+| D3 | 错误信息无帮助（HAE 评价）| 结构化错误码 + 修复建议 + 「测试发送」显示请求/响应 |
+| D4 | 自动化在订阅墙后（HAE）| 核心同步不设订阅墙 |
+| D5 | 重复数据（HAE #59 Oura、AI Analyzer 专门做去重）| 每条记录带稳定 ID（HK UUID / 桶键）+ 幂等键；可选按来源（sourceRevision）过滤/优先级 |
+| D6 | 接收端要自己写、协议不公开 | 发布版本化接收端协议（JSON Schema）+ HAE 兼容编码 + 参考接收端（InfluxDB/HA）|
+| D7 | HA 今日值已被官方免费覆盖 | 定位转向历史回补、训练、自定义聚合、多目标 fan-out |
+| D8 | export.xml 巨大、截断、难解析 | 流式全量导出 + 清单文件（条数/哈希）校验；v2 支持导入 export.zip |
+| D9 | 训练与指标两套 App（HealthFit vs HAE）| 训练作为一等数据：GPX(MVP)/FIT(v2)，按目标端徽标显示送达 |
+
+## 第二轮来源
+
+- [HAE 帮助中心：REST API 自动化](https://help.healthyapps.dev/en/health-auto-export/automations/rest-api/)
+- [HAE issue #56](https://github.com/Lybron/health-auto-export/issues/56) · [HAE issues](https://github.com/Lybron/health-auto-export/issues)
+- [HealthSave – App Store](https://apps.apple.com/us/app/healthsave-export-health-data/id6759843047) · [Webhook 指南](https://healthsave.app/guides/apple-health-webhook/) · [healthsave-observatory](https://github.com/umutkeltek/healthsave-observatory)
+- [Health Data AI Analyzer – App Store](https://apps.apple.com/in/app/health-data-ai-analyzer/id6749297170) · [applehealthdata.com 入门](http://applehealthdata.com/docs/getting-started.html)
+- [Apple Health export.xml 格式与体积](https://www.aihealthexport.com/guides/apple-health-xml-format) · [export.xml 解析错误（iOS 16+）](https://www.healthexport.dev/blog/fix-apple-health-export-xml-parse-errors-complete-guide) · [Kieran Healy: Burn Notice](https://kieranhealy.org/blog/archives/2025/02/16/burn-notice/)
+- [HealthFit 评价汇总](https://justuseapp.com/en/app/1202650514/healthfit/reviews) · [HealthFit – Product Hunt](https://www.producthunt.com/posts/healthfit)
+- [HA Companion 传感器文档](https://companion.home-assistant.io/docs/core/sensors/) · [Life Dashboard iOS](https://github.com/owen282000/life-dashboard-companion-app-ios) · [HealthSync](https://github.com/mannotfood/healthsync/blob/main/README.md) · [Health Assist](https://github.com/thebillington/health-assist) · [Health Hook](https://community.home-assistant.io/t/health-hook-send-apple-health-data-to-home-assistant-open-source-ios-app-no-cloud/1036284) · [Halthy](https://community.home-assistant.io/t/halthy-an-iphone-app-to-sync-apple-health-workouts-directly-to-ha-with-custom-integration-and-workout-log-card/1023525)
+- [HealthKit 后台投递限制（Junction）](https://docs.junction.com/wearables/guides/apple-healthkit) · [Spike 后台投递](https://docs.spikeapi.com/sdk-docs/ios/background-delivery) · [Apple 论坛：低电量下后台投递](https://developer.apple.com/forums/thread/812200)
+- [Möbius Sync – App Store](https://apps.apple.com/us/app/m%C3%B6bius-sync/id1539203216) · [Obsidian 论坛：Syncthing + Möbius](https://forum.obsidian.md/t/sync-mac-pc-and-ios-using-syncthing-mobius-sync/72022) · [Syncthing on iOS 失败原因](https://www.relaaay.com/blog/syncthing-ios-sandboxing-battery-drain-data-loss)
