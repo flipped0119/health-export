@@ -19,7 +19,7 @@
 | P1 | 高 | `ExportAutomation`、`ExportFormat` 等 | 用合成 `Codable`：新增字段时旧数据缺 key 直接解码失败；枚举遇未知值抛错。**违反 CLAUDE.md「持久化 Codable 向前/向后兼容」** | 手写 `init(from:)`，所有字段 `decodeIfPresent ?? 默认`；枚举实现 `unknown(String)` 降级或 `RawRepresentable` + fallback；加「旧 JSON 夹具」回归测试 |
 | P2 | 高 | `ExportCoordinator.run` | actor 在 `await` 处可重入：同一自动化被后台投递与 BGTask 同时触发时会**重复发送且游标竞争**（后写覆盖先写，可能回退） | 每个 automation 一把 in-flight 锁（`[UUID: Task]`），重复触发合并到同一个 Task；游标保存用 CAS（`expected previous`） |
 | P3 | 高 | 增量语义 | `SyncAnchor` 只适合原始样本；对 `aggregation = hour/day`，当前桶未封口时推进游标会**永久漏掉桶内后续数据** | 拆成 `SampleAnchor`（HKQueryAnchor）与 `WindowCursor`（最后一个已封口桶的结束时间）；开窗桶重复发送，靠幂等键去重 |
-| P4 | 中 | `RESTWebhookDestination` | ① 允许 `http` 且会带 Bearer → 明文泄露 token；② `extraHeaders` 可覆盖 `Authorization`/`Content-Type`；③ 错误不分可重试/不可重试；④ 无幂等键；⑤ 无分片 | http 仅在无凭据或显式「局域网例外」时允许；保留头名单；`DeliveryError.retryable/permanent`；`Idempotency-Key: <automationID>-<batchHash>`；按字节分片 |
+| P4 | 中 | `RESTWebhookDestination` | ① 允许 `http` 且会带 Bearer → 明文泄露 token；② `extraHeaders` 写在 `Content-Type` 之后、`Authorization` 之前：有 `credentialRef` 时 `Authorization` 不会被覆盖，但 `Content-Type` 会被覆盖，无凭据时 `Authorization` 可由 `extraHeaders` 任意设置；③ 错误不分可重试/不可重试；④ 无幂等键；⑤ 无分片 | http 仅在无凭据或显式「局域网例外」时允许；保留头名单（`Content-Type`、`Authorization`、`Idempotency-Key` 由 Core 统一设置，`extraHeaders` 中同名项拒绝保存）；`DeliveryError.retryable/permanent`；`Idempotency-Key: <automationID>-<batchHash>`；按字节分片 |
 | P5 | 中 | `ExportCoordinator` | `isEnabled`、`wifiOnly` 未生效；错误用 `String(describing:)` 进日志，可能带出 URL 查询串里的密钥 | 约束检查前置为 `RunPolicy`（注入网络/电量状态）；`errorMessage` 改为结构化 `ExportErrorCode` + 脱敏摘要 |
 | P6 | 中 | `HealthExportSerializer` | CSV 丢弃训练；未防 CSV 公式注入（`=`,`+`,`-`,`@` 开头）；`ISO8601DateFormatter` 丢小数秒且固定 UTC，日聚合对用户「当天」有歧义；`schemaVersion` 不是 HAE 字段，「HAE 兼容」声明不可验证 | 序列化器拆成 `ExportEncoder` 协议 + 每种格式一个实现；CSV 单元格前缀 `'` 转义；时间带时区偏移；HAE 兼容另设 `haeV2` 编码器，用真实样本夹具做 golden test |
 | P7 | 低 | `project.yml` / Info.plist | watchOS App 没有 `WKApplication`/伴随声明是否满足 watchOS 11 独立安装需要确认；Release 与 Debug 共用同一 xcconfig；`deploymentTarget` 与 Package 平台版本两处维护 | Release 单独 xcconfig（关闭 testability 等）；版本号以 `Config.defaults.xcconfig` 为单一来源 |
@@ -73,26 +73,32 @@ HealthExportCore      (Foundation only)
 
 ## 3. 分阶段路线
 
-### MVP（M1）：iPhone 手动导出 + 单 REST 自动化前台运行
+> 【2026-12-11 调整，与 PR #2（watchOS 独立后台上报设计）对齐】首版收窄为「Core + 公开接收协议」；watchOS 独立上报从 v2 提前为 v1 首项。原 MVP 的 iPhone 手动导出与 HealthKit 采集顺延到 v1。
 
-- 交付：P1/P2/P3/P6 修复；【2026-12-10 新增】`SyncHealth` 与 `ExportErrorCode` 模型、协议 v1 草案（`docs/protocol/`）、`DirtyBucketSet` 纯 Core 实现；`HealthExportHealthKit`（授权、20 个常用指标、统计查询、训练+路线）；iPhone 手动导出 JSON/CSV/GPX 到分享面板；单条 REST 自动化可「立即运行 / 测试发送」。
+### MVP（M1）：Core + 公开接收协议
+
+- 交付：P1/P2/P3/P4/P6 修复；`SyncHealth` 与 `ExportErrorCode` 模型；`DirtyBucketSet` 纯 Core 实现；接收协议 v1（`docs/protocol/`：JSON Schema、幂等与重试语义、整批提交回执）与最小参考接收端。
+- 样本级去重：原始样本以 HealthKit 样本 UUID 作为样本 ID（`DataSource` 协议携带，Core 不依赖 HealthKit），载荷逐条带 ID，接收端按 ID 幂等写入；批次另带 `Idempotency-Key`。
+- 游标推进规则：空页（查询返回 0 条）**不盲目推进游标**——未授权与「确实没有新数据」在 HealthKit 读权限下不可区分，空页只在数据源明确给出新锚点且授权状态已知时才提交，否则保留旧游标，避免授权后丢失历史。
 - 验收：
-  - `swift test` 覆盖：旧版 JSON 配置解码、并发重复触发只发送一次、开窗桶不漏数据、CSV 注入转义；Core 行覆盖率 ≥ 80%。
-  - 真机 30 天数据手动导出 < 5 s，JSON 能被一个现有 HAE 接收端（如 apple-health-ingester）原样解析。
-  - 【2026-12-10 新增】回填测试：向已封口桶插入历史样本后下次运行重发该桶且仅该桶。
-  - CI 全绿：guards、swift test、iOS/macOS/watchOS 三个 scheme 无签名构建。
+  - `swift test` 覆盖：旧版 JSON 配置解码、并发重复触发只发送一次、开窗桶不漏数据、CSV 注入转义、同一样本 UUID 重发不重复入库、未授权空页不推进游标；Core 行覆盖率 ≥ 80%。
+  - 参考接收端用协议夹具（含重发、乱序、断网重试）跑通，按样本 ID 零重复。
+  - 回填测试：向已封口桶插入历史样本后下次运行重发该桶且仅该桶。
+  - CI 全绿：guards、swift test、SwiftFormat lint、iOS/macOS/watchOS 三个 scheme 无签名构建。
 
-### v1（M2）：可靠后台自动化
+### v1（M2）：watchOS 独立上报优先，随后 iPhone 可靠后台自动化
 
-- 交付：【2026-12-10 新增】目标配对导入、送达徽标、超期未运行本地通知、App Intents「查询状态」；Keychain 凭据；`HKObserverQuery` + 后台投递 + `BGAppRefreshTask`；HA、MQTT、iCloud Drive 目标；持久化重试队列（指数退避，4xx 暂停）；运行历史时间线；App Intents（「立即同步」）。
+- 首项（详见 PR #2 设计）：Apple Watch 在 iPhone 不在旁时独立上报一条心率任务到支持幂等回执的 HTTPS 接收端，覆盖 Watch 锁定/熄屏、断网、丢回执与进程重启后的恢复。
+- 随后：`HealthExportHealthKit`（授权、常用指标、统计查询、训练+路线）；iPhone 手动导出 JSON/CSV/GPX；目标配对导入、送达徽标、超期未运行本地通知、App Intents「查询状态」「立即同步」；Keychain 凭据；`HKObserverQuery` + 后台投递 + `BGAppRefreshTask`；HA、MQTT、iCloud Drive 目标；持久化重试队列（指数退避，4xx 暂停）；运行历史时间线。
 - 验收：
+  - Watch 独立链路：真机 iPhone 关机/离开时，Watch 上报的心率样本在接收端按样本 ID 零丢失、零重复。
   - 断网 24 h 恢复后数据零丢失、按幂等键零重复（集成测试 + mock 接收端）。
-  - 真机连续 7 天后台运行，日均成功运行 ≥ 12 次，失败均有分类原因。
+  - 真机 30 天数据手动导出 < 5 s；真机连续 7 天后台运行，日均成功运行 ≥ 12 次，失败均有分类原因。
   - 日志与导出中扫描不到任何 token / 完整 URL 查询串。
 
 ### v2（M3）：多端协同与扩展
 
-- 交付：【2026-12-10 新增】流式全量导出（清单含条数/哈希）、export.zip 导入、WebDAV、可选 HMAC 签名、参考接收端（InfluxDB/HA）；CloudKit 同步配置与运行状态到 macOS / watchOS；macOS 控制台 + 菜单栏；watchOS 训练结束触发；删除传播（tombstone）；FIT、InfluxDB line protocol；iPad 区间回补。
+- 交付：流式全量导出（清单含条数/哈希）、export.zip 导入、WebDAV、可选 HMAC 签名、InfluxDB/HA 参考接收端；CloudKit 同步配置与运行状态到 macOS / watchOS；macOS 控制台 + 菜单栏；watchOS 训练结束触发与复杂功能；删除传播（tombstone）；FIT、InfluxDB line protocol；iPad 区间回补。
 - 验收：
   - macOS 修改配置后 iPhone 60 s 内生效（前台），密钥不出 Keychain。
   - 「关闭所有可选目标端模块仍可构建运行」（模块化验收）。
@@ -106,8 +112,8 @@ HA 官方 Companion 2026.11 已免费提供「今日值」传感器，不再以�
 
 | Workflow | 触发 | Job |
 | --- | --- | --- |
-| `ci.yml` | PR、push main | `guards`（ubuntu，静态守卫 + 文件行数检查）→ `core-tests`（macOS，`swift test --parallel`，各 Package）→ `lint`（SwiftFormat lint，宽松起步）→ `build-apps`（macOS，xcodegen 生成后对 iOS 模拟器/macOS/watchOS 模拟器做 `CODE_SIGNING_ALLOWED=NO` 构建，矩阵） |
-| `secret-scan.yml` | PR、push | gitleaks 扫描（用仓库已有 `.gitleaks.toml`），PR 时扫全历史 |
+| `ci.yml` | PR、push main | `guards`（ubuntu，静态守卫 + 文件行数检查）→ `core-tests`（macOS，调用 `ci/run_all_tests.sh`，与 release 同一入口）→ `lint`（SwiftFormat 固定版本 + SHA256 校验，阻塞）→ `build-apps`（macOS，xcodegen 生成后对 iOS 模拟器/macOS/watchOS 模拟器做 `CODE_SIGNING_ALLOWED=NO` 构建，矩阵） |
+| `secret-scan.yml` | PR、push | gitleaks 扫描（固定版本 + SHA256 校验，用仓库已有 `.gitleaks.toml`），PR 时扫全历史 |
 | `release.yml` | 推 `v*` tag | 跑完整 CI → 生成 Release Notes 草稿；归档/上传 TestFlight 需要签名密钥，等配置 Secrets 后再启用（当前仅占位，不含任何密钥） |
 
 约定：`concurrency` 取消同分支旧运行；Xcode 版本在 workflow 中显式选择；所有第三方 Action 用主版本 tag，后续可改为 SHA 钉住。

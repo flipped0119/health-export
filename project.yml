@@ -65,7 +65,6 @@ targets:
     settings:
       base:
         INFOPLIST_FILE: Apps/macOS/Info.plist
-        CODE_SIGN_ENTITLEMENTS: Apps/macOS/HealthExportMac.entitlements
         PRODUCT_NAME: HealthExport
         PRODUCT_BUNDLE_IDENTIFIER: $(HEALTHEXPORT_MAC_BUNDLE_ID)
         INFOPLIST_KEY_CFBundleDisplayName: Health Export
