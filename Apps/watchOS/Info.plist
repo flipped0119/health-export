@@ -22,6 +22,10 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Health Export 需要读取你的 Apple Watch 健康与运动数据以支持后台自动同步。</string>
+	<key>WKCompanionAppBundleIdentifier</key>
+	<string>$(HEALTHEXPORT_BUNDLE_ID)</string>
+	<key>WKRunsIndependentlyOfCompanionApp</key>
+	<true/>
 	<key>WKApplication</key>
 	<true/>
 </dict>

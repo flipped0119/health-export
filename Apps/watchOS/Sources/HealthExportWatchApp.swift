@@ -1,16 +1,14 @@
 import HealthExportCore
+import HealthExportUI
 import SwiftUI
 
 @main
 struct HealthExportWatchApp: App {
+    private let launchArguments = ProcessInfo.processInfo.arguments
+
     var body: some Scene {
         WindowGroup {
-            VStack(spacing: 8) {
-                Image(systemName: "heart.text.square")
-                    .font(.title2)
-                Text("Health Export")
-                    .font(.headline)
-            }
+            WatchPrototypeView(options: PrototypeLaunchOptions(arguments: launchArguments))
         }
     }
 }
