@@ -29,7 +29,7 @@ public enum TriggerSourceDisplay: String, Sendable, CaseIterable {
     }
 }
 
-/// 诚实状态的五种取值：只有最近一次**实际**送达在阈值内才是 `.ok`。
+/// 诚实状态的六种取值：只有最近一次**实际**送达在阈值内才是 `.ok`。
 public enum SyncStatus: String, Sendable, CaseIterable {
     case ok, stale, failing, actionRequired, paused, neverRun
 

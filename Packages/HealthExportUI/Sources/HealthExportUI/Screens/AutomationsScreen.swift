@@ -77,13 +77,13 @@
             nonmutating set { state.wrappedValue.expandedStep = newValue?.rawValue }
         }
 
-        private var testResult: String? { state.wrappedValue.testResult }
+        private var testResult: TestSendResult? { state.wrappedValue.testResult }
 
         public var body: some View {
             Form {
                 SwiftUI.Section {
                     HStack {
-                        Button { state.wrappedValue.testResult = "HTTP 200 · 发送 1 条样本 · 182 B · 0.4 秒" } label: {
+                        Button { state.wrappedValue.testResult = store.testSend(draft.wrappedValue) } label: {
                             Label("测试发送", systemImage: "paperplane")
                         }
                         .buttonStyle(.borderedProminent).tint(HEColor.accent)
@@ -91,9 +91,12 @@
                         StatusBadge(draft.wrappedValue.status(now: store.now))
                     }
                     if let testResult {
-                        Label(testResult, systemImage: "checkmark.seal.fill").font(HEFont.code).foregroundStyle(HEColor.ok)
+                        Label(testResult.summary, systemImage: testResult.succeeded ? "checkmark.seal.fill" : "xmark.octagon.fill")
+                            .font(HEFont.code).foregroundStyle(testResult.succeeded ? HEColor.ok : HEColor.actionRequired)
                     }
-                    if let code = draft.wrappedValue.lastError { ErrorFixBanner(code: code).listRowInsets(EdgeInsets()) }
+                    if let code = draft.wrappedValue.lastError {
+                        FixableErrorBanner(code: code, automationID: draft.wrappedValue.id, store: store).listRowInsets(EdgeInsets())
+                    }
                 }
                 step(.destination, title: "1 目标", summary: store.destination(for: draft.wrappedValue)?.name ?? "未选择") {
                     Picker("目标", selection: draft.destinationID) {
@@ -101,7 +104,7 @@
                     }
                 }
                 step(.data, title: "2 数据", summary: draft.wrappedValue.metrics.joined(separator: "、")) {
-                    ForEach(["步数", "心率", "静息心率", "HRV", "睡眠", "训练"], id: \.self) { metric in
+                    ForEach(PrototypeMetricCatalog.all, id: \.self) { metric in
                         Toggle(metric, isOn: binding(for: metric))
                     }
                 }
@@ -125,14 +128,22 @@
                 }
             }
             .navigationTitle(draft.wrappedValue.name)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("放弃", role: .destructive) { store.discardDraft(route) }
+                        .disabled(!store.hasUnsavedChanges(route))
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { store.saveDraft(route) }
+                        .disabled(!store.hasUnsavedChanges(route) || draft.wrappedValue.metrics.isEmpty)
+                }
+            }
         }
 
         private func binding(for metric: String) -> Binding<Bool> {
             Binding(
                 get: { draft.wrappedValue.metrics.contains(metric) },
-                set: { isOn in
-                    if isOn { draft.wrappedValue.metrics.append(metric) } else { draft.wrappedValue.metrics.removeAll { $0 == metric } }
-                }
+                set: { draft.wrappedValue = draft.wrappedValue.settingMetric(metric, enabled: $0) }
             )
         }
 

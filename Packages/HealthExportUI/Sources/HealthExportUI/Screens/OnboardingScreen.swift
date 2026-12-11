@@ -12,6 +12,8 @@
             self.onFinish = onFinish
         }
 
+        @Environment(\.openURL) private var openURL
+
         public var body: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: HESpacing.xl) {
@@ -24,7 +26,9 @@
                         promise("clock.badge.checkmark", "诚实的状态", "后台时机由 iOS 决定；App 始终显示真实的最近送达时间。")
                     }
                     if denied {
-                        ErrorFixBanner(code: .healthPermissionDenied)
+                        ErrorFixBanner(code: .healthPermissionDenied) {
+                            if let url = SystemSettingsLink.url { openURL(url) }
+                        }
                     } else {
                         Text("下一步会出现系统的健康权限弹窗。你可以只打开需要的类别，之后随时在设置里修改。")
                             .font(HEFont.caption).foregroundStyle(.secondary)
@@ -65,6 +69,8 @@
         }
 
         private var estimate: Int { Int(days) * 96 }
+
+        @Environment(\.openURL) private var openURL
 
         public var body: some View {
             Form {

@@ -115,7 +115,7 @@
         public var body: some View {
             List {
                 if let code = run.error {
-                    Section { ErrorFixBanner(code: code) { store.simulateSync(run.automationID) }.listRowInsets(EdgeInsets()) }
+                    Section { FixableErrorBanner(code: code, automationID: run.automationID, store: store).listRowInsets(EdgeInsets()) }
                 }
                 Section("运行") {
                     LabeledContent("自动化", value: store.automationName(run.automationID))

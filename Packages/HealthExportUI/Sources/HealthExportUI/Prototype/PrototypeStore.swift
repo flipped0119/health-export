@@ -96,7 +96,7 @@ public final class PrototypeStore {
 struct EditorDraft: Equatable, Sendable {
     var automation: AutomationDisplay
     var expandedStep: String? = "data"
-    var testResult: String?
+    var testResult: TestSendResult?
 }
 
 extension PrototypeStore {

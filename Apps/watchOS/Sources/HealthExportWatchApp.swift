@@ -1,14 +1,18 @@
 import HealthExportCore
-import HealthExportUI
 import SwiftUI
+#if DEBUG
+    import HealthExportUI
+#endif
 
 @main
 struct HealthExportWatchApp: App {
-    private let launchArguments = ProcessInfo.processInfo.arguments
-
     var body: some Scene {
         WindowGroup {
-            WatchPrototypeView(options: PrototypeLaunchOptions(arguments: launchArguments))
+            #if DEBUG
+                WatchPrototypeView(options: PrototypeLaunchOptions(arguments: ProcessInfo.processInfo.arguments))
+            #else
+                ContentUnavailableView("Health Export", systemImage: "heart.text.square", description: Text("Apple Watch 采集与上报"))
+            #endif
         }
     }
 }

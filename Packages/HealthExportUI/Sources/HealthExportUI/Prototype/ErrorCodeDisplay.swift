@@ -1,6 +1,6 @@
 import Foundation
 
-/// 错误码 → 用户文案 → 修复建议 → 一键操作。规范见 docs/design/ui-ux-spec.md §6。
+/// 错误码 → 用户文案 → 修复建议 → 一键操作。规范见 docs/design/ui-ux-spec.md §5.3。
 /// 文案规则：标题说「发生了什么」，建议说「你可以做什么」，不出现「未知错误」「请稍后再试」这类空话。
 public enum ExportErrorCodeDisplay: String, Sendable, CaseIterable, Hashable {
     case authFailed = "E_AUTH"
@@ -16,6 +16,8 @@ public enum ExportErrorCodeDisplay: String, Sendable, CaseIterable, Hashable {
     case deviceLocked = "E_DEVICE_LOCKED"
     case backgroundRefreshOff = "E_BG_REFRESH_OFF"
     case lowPowerMode = "E_LOW_POWER"
+    /// 1xx、3xx 或不在 100...599 的状态码：多半是 URL 写错（被重定向到登录页等），重试无用。
+    case unexpectedResponse = "E_UNEXPECTED_STATUS"
 
     public enum FixAction: String, Sendable {
         case editDestination, openSettings, retryNow, testSend, none
@@ -31,7 +33,8 @@ public enum ExportErrorCodeDisplay: String, Sendable, CaseIterable, Hashable {
         }
     }
 
-    /// 由 HTTP 状态码映射，nil 表示成功区间。
+    /// 由 HTTP 状态码映射，nil 表示成功区间。只有 5xx（及 408/429）可重试；
+    /// 1xx、3xx 与越界值不当作服务端故障，避免对错误 URL 无限重试。
     public static func from(httpStatus: Int) -> ExportErrorCodeDisplay? {
         switch httpStatus {
         case 200 ..< 300: nil
@@ -40,7 +43,8 @@ public enum ExportErrorCodeDisplay: String, Sendable, CaseIterable, Hashable {
         case 408: .timeout
         case 429: .rateLimited
         case 400 ..< 500: .payloadRejected
-        default: .serverUnavailable
+        case 500 ..< 600: .serverUnavailable
+        default: .unexpectedResponse
         }
     }
 
@@ -67,6 +71,7 @@ public enum ExportErrorCodeDisplay: String, Sendable, CaseIterable, Hashable {
         case .deviceLocked: "设备锁定，无法读取健康数据"
         case .backgroundRefreshOff: "后台 App 刷新已关闭"
         case .lowPowerMode: "低电量模式推迟了同步"
+        case .unexpectedResponse: "接收端返回了意外的状态码"
         }
     }
 
@@ -85,12 +90,13 @@ public enum ExportErrorCodeDisplay: String, Sendable, CaseIterable, Hashable {
         case .deviceLocked: "iOS 只在解锁后开放健康数据，解锁后会自动继续。"
         case .backgroundRefreshOff: "到「设置 › 通用 › 后台 App 刷新」打开，否则只能在打开 App 时同步。"
         case .lowPowerMode: "关闭低电量模式后恢复；也可以现在手动同步一次。"
+        case .unexpectedResponse: "常见于 URL 被重定向（如跳到登录页）；检查地址是否写全、是否需要 https。"
         }
     }
 
     public var fixAction: FixAction {
         switch self {
-        case .authFailed, .endpointNotFound, .payloadRejected, .tlsFailed, .credentialMissing: .editDestination
+        case .authFailed, .endpointNotFound, .payloadRejected, .tlsFailed, .credentialMissing, .unexpectedResponse: .editDestination
         case .healthPermissionDenied, .backgroundRefreshOff: .openSettings
         case .serverUnavailable, .networkOffline, .timeout, .lowPowerMode: .retryNow
         case .rateLimited, .deviceLocked: .none

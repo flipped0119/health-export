@@ -250,6 +250,7 @@ flowchart TD
 | E_DEVICE_LOCKED | HealthKit | 设备锁定，无法读取 | 解锁后自动继续 | — | 是 |
 | E_BG_REFRESH_OFF | 系统 | 后台 App 刷新已关闭 | 设置 › 通用 › 后台 App 刷新 | 打开系统设置 | 否 |
 | E_LOW_POWER | 系统 | 低电量模式推迟了同步 | 关闭后恢复，或手动同步 | 立即重试 | 是 |
+| E_UNEXPECTED_STATUS | HTTP 1xx/3xx/越界 | 接收端返回了意外的状态码 | 多半是 URL 被重定向，检查地址 | 编辑目标 | 否 |
 
 实现：`ExportErrorCodeDisplay`，HTTP 映射与「每个码都有可操作建议」由单测覆盖。正式实现时 Core 的 `ExportErrorCode` 与此表一一对应。
 

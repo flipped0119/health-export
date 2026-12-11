@@ -52,7 +52,7 @@
                         if let code = item.lastError {
                             VStack(alignment: .leading, spacing: HESpacing.xs) {
                                 Text(item.name).font(HEFont.caption).foregroundStyle(.secondary)
-                                ErrorFixBanner(code: code) { onOpenAutomation(item) }
+                                FixableErrorBanner(code: code, automationID: item.id, store: store)
                             }
                         }
                     }

@@ -7,9 +7,12 @@
         @State private var store: PrototypeStore
         let options: PrototypeLaunchOptions
         public init(options: PrototypeLaunchOptions = PrototypeLaunchOptions()) {
+            self.init(store: PrototypeStore(options: options), options: options)
+        }
+
+        /// 由调用方持有 store（Mac 主窗口与菜单栏共用同一份状态）。
+        public init(store: PrototypeStore, options: PrototypeLaunchOptions = PrototypeLaunchOptions()) {
             self.options = options
-            let store = PrototypeStore(scenario: options.scenario)
-            store.navigation = options.screen.initialNavigation(store: store)
             _store = State(initialValue: store)
         }
 

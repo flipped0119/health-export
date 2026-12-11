@@ -10,11 +10,13 @@
         var size: CGSize { self == .folded ? CGSize(width: 393, height: 852) : CGSize(width: 780, height: 960) }
         var sizeClass: UserInterfaceSizeClass { self == .folded ? .compact : .regular }
         var label: String { self == .folded ? "折叠态 · compact" : "展开态 · regular" }
+        var toggled: FoldPosture { self == .folded ? .unfolded : .folded }
     }
 
     public struct FoldSimulatorView: View {
         @State private var store: PrototypeStore
         @State private var posture: FoldPosture
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         private let toggleAfter: Double?
 
         public init(options: PrototypeLaunchOptions, posture: FoldPosture, toggleAfter: Double? = nil) {
@@ -34,16 +36,21 @@
                     .frame(width: posture.size.width, height: posture.size.height)
                     .clipShape(RoundedRectangle(cornerRadius: 28))
                     .overlay(RoundedRectangle(cornerRadius: 28).stroke(.secondary.opacity(0.4), lineWidth: 2))
-                    .animation(.smooth(duration: 0.35), value: posture)
+                    .animation(Self.transition(reduceMotion: reduceMotion), value: posture)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.gray.opacity(0.12))
-            .onAppear {
+            // .task 随视图消失自动取消，不会在离开后仍切换外壳。
+            .task {
                 guard let toggleAfter else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + toggleAfter) {
-                    withAnimation { posture = posture == .folded ? .unfolded : .folded }
-                }
+                do { try await Task.sleep(for: .seconds(toggleAfter)) } catch { return }
+                posture = posture.toggled
             }
+        }
+
+        /// 减弱动态效果时外壳切换不做动画（ui-ux-spec §2.3）。
+        static func transition(reduceMotion: Bool) -> Animation? {
+            reduceMotion ? nil : .smooth(duration: 0.35)
         }
     }
 #endif
