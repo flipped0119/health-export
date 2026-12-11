@@ -37,6 +37,16 @@ if [[ -d "$CORE_SRC" ]]; then
   check_pattern "UI/HealthKit import in HealthExportCore" '^\s*import\s+(SwiftUI|UIKit|AppKit|WatchKit|HealthKit)\b' "$CORE_SRC"
 fi
 
+# 单文件行数软上限（仅告警）
+if [[ ${#PROD_DIRS[@]} -gt 0 ]]; then
+  while IFS= read -r f; do
+    n=$(wc -l < "$f")
+    if [[ "$n" -gt 600 ]]; then
+      echo "WARN: ${f#"$ROOT_DIR"/} has $n lines (> 600)" >&2
+    fi
+  done < <(find "${PROD_DIRS[@]}" -name '*.swift' -type f)
+fi
+
 if [[ "$FAIL" -ne 0 ]]; then
   exit 1
 fi

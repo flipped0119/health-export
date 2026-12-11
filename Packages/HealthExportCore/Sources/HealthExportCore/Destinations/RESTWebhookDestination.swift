@@ -32,7 +32,7 @@ public protocol CredentialProvider: Sendable {
 
 public struct NoopCredentialProvider: CredentialProvider {
     public init() {}
-    public func bearerToken(for ref: String) async throws -> String? { nil }
+    public func bearerToken(for _: String) async throws -> String? { nil }
 }
 
 public struct RESTWebhookDestination: ExportDestination {
@@ -78,7 +78,8 @@ public struct RESTWebhookDestination: ExportDestination {
         }
         if let ref = automation.credentialRef,
            let token = try await credentials.bearerToken(for: ref),
-           !token.isEmpty {
+           !token.isEmpty
+        {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 

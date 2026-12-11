@@ -58,7 +58,7 @@ public enum HealthExportSerializer {
 
     private static func renderCSV(_ payload: HealthExportPayload) -> String {
         let formatter = ISO8601DateFormatter()
-        var lines: [String] = ["metric,units,date,qty,min,avg,max,source"]
+        var lines = ["metric,units,date,qty,min,avg,max,source"]
         for series in payload.data.metrics {
             for point in series.data {
                 let fields: [String] = [

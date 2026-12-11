@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  guards:
+    name: Engineering guards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ci/check_engineering_guards.sh
+
+  core-tests:
+    name: Swift package tests
+    needs: guards
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+      - name: Guards + swift test (same entry as release)
+        run: bash ci/run_all_tests.sh
+
+  lint:
+    name: SwiftFormat lint
+    runs-on: macos-latest
+    env:
+      SWIFTFORMAT_VERSION: "0.64.8"
+      SWIFTFORMAT_SHA256: 0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SwiftFormat (pinned, checksum verified)
+        run: |
+          curl -sSfL -o swiftformat.zip "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat.zip"
+          echo "${SWIFTFORMAT_SHA256}  swiftformat.zip" | shasum -a 256 -c -
+          unzip -oq swiftformat.zip swiftformat -d "$RUNNER_TEMP"
+      - run: '"$RUNNER_TEMP/swiftformat" Apps Packages --lint'
+
+  build-apps:
+    name: Build ${{ matrix.scheme }}
+    needs: core-tests
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: HealthExportIOS
+            destination: generic/platform=iOS Simulator
+          - scheme: HealthExportMac
+            destination: generic/platform=macOS
+          - scheme: HealthExportWatch
+            destination: generic/platform=watchOS Simulator
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: xcodebuild (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project HealthExport.xcodeproj \
+            -scheme "${{ matrix.scheme }}" \
+            -destination "${{ matrix.destination }}" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            | tail -n 200

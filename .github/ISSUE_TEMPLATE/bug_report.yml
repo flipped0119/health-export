@@ -1,0 +1,37 @@
+name: Bug 报告
+description: 报告崩溃、导出错误或同步异常
+labels: [bug]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 平台
+      multiple: true
+      options: [iOS, iPadOS, macOS, watchOS]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App 版本与系统版本
+      placeholder: "0.1.0 (1) / iOS 18.2"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望与实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 运行日志（已脱敏）
+      description: 请删除 Token、URL 查询参数、内网地址与任何健康数据明细
+      render: text
