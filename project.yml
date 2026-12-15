@@ -24,6 +24,8 @@ settings:
 packages:
   HealthExportCore:
     path: Packages/HealthExportCore
+  HealthExportUI:
+    path: Packages/HealthExportUI
 
 targets:
   HealthExportIOS:
@@ -34,6 +36,7 @@ targets:
       - path: Apps/iOS/Sources
     dependencies:
       - package: HealthExportCore
+      - package: HealthExportUI
     entitlements:
       path: Apps/iOS/HealthExportIOS.entitlements
       properties:
@@ -56,6 +59,7 @@ targets:
       - path: Apps/macOS/Sources
     dependencies:
       - package: HealthExportCore
+      - package: HealthExportUI
     entitlements:
       path: Apps/macOS/HealthExportMac.entitlements
       properties:
@@ -77,6 +81,7 @@ targets:
       - path: Apps/watchOS/Sources
     dependencies:
       - package: HealthExportCore
+      - package: HealthExportUI
     entitlements:
       path: Apps/watchOS/HealthExportWatch.entitlements
       properties:
@@ -88,7 +93,6 @@ targets:
         PRODUCT_NAME: HealthExportWatch
         PRODUCT_BUNDLE_IDENTIFIER: $(HEALTHEXPORT_WATCH_BUNDLE_ID)
         INFOPLIST_KEY_CFBundleDisplayName: Health Export
-        WKCompanionAppBundleIdentifier: $(HEALTHEXPORT_BUNDLE_ID)
 
 schemes:
   HealthExportIOS:
