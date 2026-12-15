@@ -66,6 +66,7 @@ Sync / UI Observers（状态回显与 CloudKit 同步到 macOS / watchOS）
 ## 4. 里程碑路线
 
 - **M0（当前）**：多平台工程骨架、`HealthExportCore` 领域模型 + HAE v2 JSON/CSV/GPX 序列化 + REST Webhook 目标 + `ExportCoordinator` + 工程守卫与单测。
-- **M1（HealthKit 采集与手动导出）**：`HealthExportHealthKit` 类型目录、聚合引擎、iOS / iPadOS 手动导出 JSON/CSV/GPX。
-- **M2（自动化与后台可靠投递）**：Keychain 凭据管理、`HKObserverQuery` + `BGTaskScheduler`、REST / Home Assistant / MQTT 目标、离线队列与运行历史。
-- **M3（watchOS & macOS 协同）**：watchOS 采集与运动触发、CloudKit 配置与快照同步、macOS 控制台与菜单栏状态、App Intents / Shortcuts。
+- **M1（MVP：Core + 公开接收协议）**：Core 修复、样本级去重（HealthKit 样本 UUID）、空页不盲目推进游标、接收协议 v1 与参考接收端。
+- **M2（v1）**：首项为 watchOS 独立上报（与 PR #2 设计对齐），随后 `HealthExportHealthKit`、iPhone 手动导出、Keychain、后台投递与 REST / Home Assistant / MQTT 目标。
+- **M3（v2）**：CloudKit 配置与快照同步、macOS 控制台与菜单栏、watchOS 训练触发与复杂功能、扩展目标端。
+详见 `docs/design/architecture-roadmap.md` §3。

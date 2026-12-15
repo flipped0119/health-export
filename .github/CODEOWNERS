@@ -1,0 +1,14 @@
+# 默认维护者
+*                         @flipped0119
+
+# 工程与发布配置
+/.github/                 @flipped0119
+/ci/                      @flipped0119
+/project.yml              @flipped0119
+/*.xcconfig*              @flipped0119
+
+# TCC 权限文案与 entitlements
+/Apps/*/Info.plist        @flipped0119
+
+# 核心引擎
+/Packages/HealthExportCore/ @flipped0119

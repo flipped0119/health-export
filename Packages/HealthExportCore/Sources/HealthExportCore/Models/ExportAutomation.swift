@@ -2,8 +2,8 @@ import Foundation
 
 public enum ExportFormat: String, Codable, Sendable, CaseIterable {
     case jsonV2 = "json_v2"
-    case csv = "csv"
-    case gpx = "gpx"
+    case csv
+    case gpx
 }
 
 public enum AggregationInterval: String, Codable, Sendable, CaseIterable {
@@ -18,7 +18,7 @@ public enum AggregationInterval: String, Codable, Sendable, CaseIterable {
 public enum ExportDestinationKind: String, Codable, Sendable, CaseIterable {
     case restAPI = "rest_api"
     case homeAssistant = "home_assistant"
-    case mqtt = "mqtt"
+    case mqtt
     case localFile = "local_file"
     case iCloudDrive = "icloud_drive"
 }

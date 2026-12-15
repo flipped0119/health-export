@@ -1,11 +1,11 @@
 import Foundation
-import Testing
 @testable import HealthExportCore
+import Testing
 
 private struct StubDataSource: HealthDataSource {
     let batch: HealthFetchBatch
 
-    func fetchBatch(for automation: ExportAutomation, since anchor: SyncAnchor?) async throws -> HealthFetchBatch {
+    func fetchBatch(for _: ExportAutomation, since _: SyncAnchor?) async throws -> HealthFetchBatch {
         batch
     }
 }
@@ -18,7 +18,7 @@ private actor RecordingDestination: ExportDestination {
         self.shouldFail = shouldFail
     }
 
-    func send(_ serialized: SerializedExport, for automation: ExportAutomation) async throws {
+    func send(_ serialized: SerializedExport, for _: ExportAutomation) async throws {
         if let shouldFail {
             throw shouldFail
         }
@@ -51,7 +51,7 @@ private actor StubHTTPTransport: HTTPTransport {
 
 private struct StaticCredentialProvider: CredentialProvider {
     let token: String?
-    func bearerToken(for ref: String) async throws -> String? { token }
+    func bearerToken(for _: String) async throws -> String? { token }
 }
 
 private enum SampleError: Error {
@@ -90,7 +90,7 @@ struct ExportCoordinatorTests {
     }
 
     @Test("Commits anchor only after successful delivery")
-    func commitsAnchorAfterDelivery() async throws {
+    func commitsAnchorAfterDelivery() async {
         let anchorStore = InMemoryAnchorStore()
         let nextAnchor = SyncAnchor(rawValue: Data("anchor-v2".utf8))
         let coordinator = ExportCoordinator(
@@ -111,7 +111,7 @@ struct ExportCoordinatorTests {
     }
 
     @Test("Preserves previous anchor when delivery fails")
-    func preservesAnchorOnFailure() async throws {
+    func preservesAnchorOnFailure() async {
         let automation = ExportAutomation(name: "Failing Sync", format: .jsonV2)
         let oldAnchor = SyncAnchor(rawValue: Data("anchor-v1".utf8))
         let nextAnchor = SyncAnchor(rawValue: Data("anchor-v2".utf8))

@@ -1,5 +1,5 @@
-import SwiftUI
 import HealthExportCore
+import SwiftUI
 
 @main
 struct HealthExportIOSApp: App {

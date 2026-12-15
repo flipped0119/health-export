@@ -118,6 +118,6 @@ public struct HealthExportPayload: Codable, Sendable, Equatable {
     }
 
     public var isEmpty: Bool {
-        data.metrics.allSatisfy { $0.data.isEmpty } && data.workouts.isEmpty
+        data.metrics.allSatisfy(\.data.isEmpty) && data.workouts.isEmpty
     }
 }
