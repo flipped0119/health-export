@@ -11,5 +11,5 @@
     "run": ["bash", "-c", "pkg=\"${1:-HealthExportCore}\"; pkg=\"${pkg#Packages/}\"; if [ -f \"Packages/$pkg/Package.swift\" ]; then shift 2>/dev/null || true; exec swift test --package-path \"Packages/$pkg\" --jobs \"${DEV_JOBS:-4}\" \"$@\"; else exec swift test --package-path Packages/HealthExportCore --jobs \"${DEV_JOBS:-4}\" \"$@\"; fi", "test"],
     "slot": true
   },
-  "check": { "run": ["bash", "ci/run_all_tests.sh"] }
+  "check": { "run": ["bash", "ci/run_all_tests.sh"], "heavy": true }
 }
