@@ -13,7 +13,7 @@ for pkg in "$ROOT_DIR"/Packages/*; do
       continue
     fi
     echo "==> swift test in $(basename "$pkg")"
-    (cd "$pkg" && swift test)
+    (cd "$pkg" && swift test --jobs "${DEV_JOBS:-4}")
   fi
 done
 

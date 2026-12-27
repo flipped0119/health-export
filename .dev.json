@@ -1,0 +1,15 @@
+{
+  "build": {
+    "run": ["bash", "-c", "xcodegen generate --quiet && exec xcodebuild build -project HealthExport.xcodeproj -scheme HealthExportMac -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath \"${XCSLOT_DERIVED_DATA:-DerivedData}\" -jobs \"${DEV_JOBS:-4}\" CODE_SIGNING_ALLOWED=NO \"$@\"", "build"],
+    "slot": true
+  },
+  "build-ios": {
+    "run": ["bash", "-c", "xcodegen generate --quiet && exec xcodebuild build -project HealthExport.xcodeproj -scheme HealthExportIOS -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath \"${XCSLOT_DERIVED_DATA:-DerivedData}\" -jobs \"${DEV_JOBS:-4}\" CODE_SIGNING_ALLOWED=NO \"$@\"", "build-ios"],
+    "slot": true
+  },
+  "test": {
+    "run": ["bash", "-c", "pkg=\"${1:-HealthExportCore}\"; pkg=\"${pkg#Packages/}\"; if [ -f \"Packages/$pkg/Package.swift\" ]; then shift 2>/dev/null || true; exec swift test --package-path \"Packages/$pkg\" --jobs \"${DEV_JOBS:-4}\" \"$@\"; else exec swift test --package-path Packages/HealthExportCore --jobs \"${DEV_JOBS:-4}\" \"$@\"; fi", "test"],
+    "slot": true
+  },
+  "check": { "run": ["bash", "ci/run_all_tests.sh"] }
+}
