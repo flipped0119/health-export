@@ -2,14 +2,16 @@
 # Unified local & CI build/test/lint entrypoint for Health Export.
 #
 # Usage:
-#   ci/dev.sh build [xcodebuild args...]        # HealthExportMac (arm64 Debug, unsigned)
-#   ci/dev.sh build-ios [xcodebuild args...]    # HealthExportIOS (iOS Simulator Debug, unsigned)
-#   ci/dev.sh build-watch [xcodebuild args...]  # HealthExportWatch (watchOS Simulator Debug, unsigned)
+#   ci/dev.sh build [xcodebuild args...]        # HealthExportMac (arm64, unsigned)
+#   ci/dev.sh build-ios [xcodebuild args...]    # HealthExportIOS (iOS Simulator, unsigned)
+#   ci/dev.sh build-watch [xcodebuild args...]  # HealthExportWatch (watchOS Simulator, unsigned)
+#   ci/dev.sh verify-release-settings [target...]  # Check all three app targets by default
 #   ci/dev.sh test [pkg|all] [swift test args...]
 #   ci/dev.sh lint                              # Engineering guards + optional SwiftFormat lint
 #   ci/dev.sh check [args...]                   # Full package test suite (ci/run_all_tests.sh)
 #
 # Environment variables:
+#   BUILD_CONFIGURATION          Debug (default) or Release
 #   DEV_JOBS                     Build/test job budget (default: max(2, (ncpu*2/3)/2))
 #   XCODE_CAS_ENABLE             Xcode 26+ native CAS cache: auto (default) | 1 | 0
 #   COMPILATION_CACHE_CAS_PATH   CAS directory (default: $HOME/Library/Caches/healthexport-xcode-cas)
@@ -91,6 +93,14 @@ run_xcode_build() {
   local scheme="$1"
   local destination="$2"
   shift 2
+  local configuration="${BUILD_CONFIGURATION:-Debug}"
+  case "$configuration" in
+    Debug|Release) ;;
+    *)
+      echo "ERROR: BUILD_CONFIGURATION must be Debug or Release" >&2
+      exit 2
+      ;;
+  esac
   ensure_xcodeproj
   resolve_cas_args
   local dd arch_args=()
@@ -101,7 +111,7 @@ run_xcode_build() {
   xcodebuild build \
     -project "$ROOT_DIR/HealthExport.xcodeproj" \
     -scheme "$scheme" \
-    -configuration Debug \
+    -configuration "$configuration" \
     -destination "$destination" \
     -derivedDataPath "$dd" \
     -jobs "$JOBS" \
@@ -111,6 +121,34 @@ run_xcode_build() {
     CODE_SIGNING_REQUIRED=NO \
     ${CAS_ARGS[@]+"${CAS_ARGS[@]}"} \
     "$@"
+}
+
+verify_release_settings() {
+  if [[ $# -eq 0 ]]; then
+    set -- HealthExportMac HealthExportIOS HealthExportWatch
+  fi
+  ensure_xcodeproj
+  local target settings
+  for target in "$@"; do
+    if ! settings="$(xcodebuild -showBuildSettings -configuration Release \
+      -project "$ROOT_DIR/HealthExport.xcodeproj" -target "$target")"; then
+      echo "ERROR: cannot read Release settings for $target" >&2
+      return 1
+    fi
+    # Xcode omits empty compilation conditions. CONFIGURATION confirms the loaded settings.
+    if ! awk '
+      /^[[:space:]]*CONFIGURATION[[:space:]]*=[[:space:]]*Release[[:space:]]*$/ { release = 1 }
+      /^[[:space:]]*SWIFT_ACTIVE_COMPILATION_CONDITIONS[[:space:]]*=/ {
+        sub(/^[^=]*=/, "")
+        if ($0 ~ /(^|[^[:alnum:]_])DEBUG([^[:alnum:]_]|$)/) debug = 1
+      }
+      END { exit (!release || debug) }
+    ' <<< "$settings"; then
+      echo "ERROR: $target missing CONFIGURATION = Release or SWIFT_ACTIVE_COMPILATION_CONDITIONS contains DEBUG" >&2
+      return 1
+    fi
+    echo "OK: $target Release compilation conditions verified"
+  done
 }
 
 run_swift_pkg_test() {
@@ -145,7 +183,7 @@ run_swift_pkg_test() {
       "$@"
 }
 
-cmd="${1:?Usage: ci/dev.sh build|build-ios|build-watch|test|lint|check [args...]}"
+cmd="${1:?Usage: ci/dev.sh build|build-ios|build-watch|verify-release-settings|test|lint|check [args...]}"
 shift
 
 case "$cmd" in
@@ -157,6 +195,9 @@ case "$cmd" in
     ;;
   build-watch)
     run_xcode_build HealthExportWatch "generic/platform=watchOS Simulator" "$@"
+    ;;
+  verify-release-settings)
+    verify_release_settings "$@"
     ;;
   test)
     if [[ $# -gt 0 && "$1" == "all" ]]; then
