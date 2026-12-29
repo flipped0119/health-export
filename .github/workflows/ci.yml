@@ -66,16 +66,17 @@ jobs:
     needs: guards
     runs-on: macos-15
     timeout-minutes: 25
-    env:
-      COMPILATION_CACHE_CAS_PATH: ${{ runner.temp }}/xcode-cas
-      COMPILATION_CACHE_LIMIT_SIZE: "4096"
-      XCSLOT_DERIVED_DATA: ${{ runner.temp }}/DerivedData
     steps:
       - uses: actions/checkout@v4
-      - name: Select latest installed Xcode
+      - name: Configure Xcode & shared build cache paths
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
           xcodebuild -version
+          {
+            echo "COMPILATION_CACHE_CAS_PATH=${RUNNER_TEMP}/xcode-cas"
+            echo "COMPILATION_CACHE_LIMIT_SIZE=4096"
+            echo "XCSLOT_DERIVED_DATA=${RUNNER_TEMP}/DerivedData"
+          } >> "$GITHUB_ENV"
       - name: Guards + Swift package tests (same entry as release)
         run: bash ci/run_all_tests.sh
       - name: Install xcodegen (once for all 3 targets)
