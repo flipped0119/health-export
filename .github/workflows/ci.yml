@@ -61,42 +61,34 @@ jobs:
           chmod +x "$RUNNER_TEMP/sf/swiftformat_linux"
       - run: '"$RUNNER_TEMP/sf/swiftformat_linux" Apps Packages --lint'
 
-  core-tests:
-    name: Swift package tests
+  apple-build-and-test:
+    name: Swift tests & unsigned Apple builds
     needs: guards
-    runs-on: macos-latest
-    timeout-minutes: 20
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      COMPILATION_CACHE_CAS_PATH: ${{ runner.temp }}/xcode-cas
+      COMPILATION_CACHE_LIMIT_SIZE: "4096"
+      XCSLOT_DERIVED_DATA: ${{ runner.temp }}/DerivedData
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
-      - name: Guards + swift test (same entry as release)
+      - name: Select latest installed Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+      - name: Guards + Swift package tests (same entry as release)
         run: bash ci/run_all_tests.sh
-
-  build-apps:
-    name: Build ${{ matrix.scheme }}
-    needs: core-tests
-    runs-on: macos-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - scheme: HealthExportIOS
-            cmd: build-ios
-          - scheme: HealthExportMac
-            cmd: build
-          - scheme: HealthExportWatch
-            cmd: build-watch
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
-      - run: brew install xcodegen
-      - name: xcodebuild (unsigned, dynamic jobs + Xcode 26+ CAS)
-        env:
-          COMPILATION_CACHE_CAS_PATH: ${{ runner.temp }}/xcode-cas-${{ matrix.scheme }}
-          COMPILATION_CACHE_LIMIT_SIZE: "4096"
+      - name: Install xcodegen (once for all 3 targets)
+        run: brew install xcodegen
+      - name: Build HealthExportMac (unsigned)
         run: |
           set -o pipefail
-          bash ci/dev.sh "${{ matrix.cmd }}" | tail -n 200
+          bash ci/dev.sh build | tail -n 120
+      - name: Build HealthExportIOS (unsigned)
+        run: |
+          set -o pipefail
+          bash ci/dev.sh build-ios | tail -n 120
+      - name: Build HealthExportWatch (unsigned)
+        run: |
+          set -o pipefail
+          bash ci/dev.sh build-watch | tail -n 120
