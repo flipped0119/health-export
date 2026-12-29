@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: bash ci/check_engineering_guards.sh
       - name: Validate .dev.json and CI scripts syntax
         run: |
@@ -52,7 +52,7 @@ jobs:
       SWIFTFORMAT_VERSION: "0.64.8"
       SWIFTFORMAT_LINUX_SHA256: 948ceac1e546861725c884027d67af936ceeea0e28ef52d269893e625559ce32
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install SwiftFormat Linux (pinned, checksum verified)
         run: |
           curl -sSfL -o swiftformat_linux.zip "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat_linux.zip"
@@ -67,7 +67,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure Xcode & shared build cache paths
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
