@@ -36,12 +36,12 @@ public protocol AnchorStore: Sendable {
 /// Delivers serialized health export bytes to an external target (REST, Home Assistant, MQTT, File).
 public protocol ExportDestination: Sendable {
     func send(
-        _ serialized: SerializedExport,
+        _ payload: PreparedDeliveryPayload,
         for automation: ExportAutomation
     ) async throws
 }
 
-/// Coordinates fetch -> serialize -> deliver -> commit anchor atomically per automation.
+/// Coordinates fetch -> project -> serialize -> deliver -> commit anchor atomically per automation.
 public actor ExportCoordinator {
     private let dataSource: any HealthDataSource
     private let anchorStore: any AnchorStore
@@ -78,34 +78,40 @@ public actor ExportCoordinator {
                 )
             }
 
-            let serialized = try HealthExportSerializer.serialize(
-                batch.payload,
-                format: automation.format
-            )
-            try await destination.send(serialized, for: automation)
+            guard let prepared = try ExportPayloadPreparer.prepare(payload: batch.payload, for: automation) else {
+                // A selection change may make this batch deliverable later. Keep the previous anchor.
+                return ExportRunResult(
+                    automationID: automation.id,
+                    startedAt: startedAt,
+                    finishedAt: clock(),
+                    status: .skippedEmpty
+                )
+            }
+            try await destination.send(prepared, for: automation)
 
             // Invariant: commit anchor ONLY after destination confirms delivery.
             if let nextAnchor = batch.nextAnchor {
                 try await anchorStore.save(anchor: nextAnchor, for: automation.id)
             }
 
-            let metricPoints = batch.payload.data.metrics.reduce(0) { $0 + $1.data.count }
             return ExportRunResult(
                 automationID: automation.id,
                 startedAt: startedAt,
                 finishedAt: clock(),
                 status: .succeeded,
-                metricPointCount: metricPoints,
-                workoutCount: batch.payload.data.workouts.count,
-                bytesSent: serialized.data.count
+                metricPointCount: prepared.metricPointCount,
+                workoutCount: prepared.workoutCount,
+                bytesSent: prepared.serialized.data.count
             )
         } catch {
+            let code = ExportErrorSanitizer.classify(error)
             return ExportRunResult(
                 automationID: automation.id,
                 startedAt: startedAt,
                 finishedAt: clock(),
                 status: .failed,
-                errorMessage: String(describing: error)
+                errorCode: code,
+                errorMessage: code.safeSummary
             )
         }
     }
