@@ -2,8 +2,27 @@ name: CI
 
 on:
   pull_request:
+    paths:
+      - "Apps/**"
+      - "Packages/**"
+      - "ci/**"
+      - "project.yml"
+      - "Config.defaults.xcconfig"
+      - ".swiftformat"
+      - ".dev.json"
+      - ".github/workflows/ci.yml"
   push:
     branches: [main]
+    paths:
+      - "Apps/**"
+      - "Packages/**"
+      - "ci/**"
+      - "project.yml"
+      - "Config.defaults.xcconfig"
+      - ".swiftformat"
+      - ".dev.json"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -16,14 +35,37 @@ jobs:
   guards:
     name: Engineering guards
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - run: bash ci/check_engineering_guards.sh
+      - name: Validate .dev.json and CI scripts syntax
+        run: |
+          python3 -c 'import json, pathlib; cfg = json.loads(pathlib.Path(".dev.json").read_text()); assert "build" in cfg and "test" in cfg and "lint" in cfg'
+          bash -n ci/dev.sh ci/run_all_tests.sh ci/check_engineering_guards.sh
+
+  lint:
+    name: SwiftFormat lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SWIFTFORMAT_VERSION: "0.64.8"
+      SWIFTFORMAT_LINUX_SHA256: 948ceac1e546861725c884027d67af936ceeea0e28ef52d269893e625559ce32
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SwiftFormat Linux (pinned, checksum verified)
+        run: |
+          curl -sSfL -o swiftformat_linux.zip "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat_linux.zip"
+          echo "${SWIFTFORMAT_LINUX_SHA256}  swiftformat_linux.zip" | sha256sum -c -
+          unzip -oq swiftformat_linux.zip -d "$RUNNER_TEMP/sf"
+          chmod +x "$RUNNER_TEMP/sf/swiftformat_linux"
+      - run: '"$RUNNER_TEMP/sf/swiftformat_linux" Apps Packages --lint'
 
   core-tests:
     name: Swift package tests
     needs: guards
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
@@ -31,47 +73,30 @@ jobs:
       - name: Guards + swift test (same entry as release)
         run: bash ci/run_all_tests.sh
 
-  lint:
-    name: SwiftFormat lint
-    runs-on: macos-latest
-    env:
-      SWIFTFORMAT_VERSION: "0.64.8"
-      SWIFTFORMAT_SHA256: 0e72c4bbd35c795723fcb1d9baf672eecac1a9569fed1bd8afc2f79f0c0ce67b
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install SwiftFormat (pinned, checksum verified)
-        run: |
-          curl -sSfL -o swiftformat.zip "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat.zip"
-          echo "${SWIFTFORMAT_SHA256}  swiftformat.zip" | shasum -a 256 -c -
-          unzip -oq swiftformat.zip swiftformat -d "$RUNNER_TEMP"
-      - run: '"$RUNNER_TEMP/swiftformat" Apps Packages --lint'
-
   build-apps:
     name: Build ${{ matrix.scheme }}
     needs: core-tests
     runs-on: macos-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
           - scheme: HealthExportIOS
-            destination: generic/platform=iOS Simulator
+            cmd: build-ios
           - scheme: HealthExportMac
-            destination: generic/platform=macOS
+            cmd: build
           - scheme: HealthExportWatch
-            destination: generic/platform=watchOS Simulator
+            cmd: build-watch
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
       - run: brew install xcodegen
-      - run: xcodegen generate
-      - name: xcodebuild (unsigned)
+      - name: xcodebuild (unsigned, dynamic jobs + Xcode 26+ CAS)
+        env:
+          COMPILATION_CACHE_CAS_PATH: ${{ runner.temp }}/xcode-cas-${{ matrix.scheme }}
+          COMPILATION_CACHE_LIMIT_SIZE: "4096"
         run: |
           set -o pipefail
-          xcodebuild build \
-            -project HealthExport.xcodeproj \
-            -scheme "${{ matrix.scheme }}" \
-            -destination "${{ matrix.destination }}" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            | tail -n 200
+          bash ci/dev.sh "${{ matrix.cmd }}" | tail -n 200
