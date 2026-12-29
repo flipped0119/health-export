@@ -1,0 +1,20 @@
+# Weekly dependency updates for GitHub Actions.
+# Minor and patch updates are grouped to keep PR noise low; major updates open separately for review.
+# SwiftPM is intentionally omitted: Packages/HealthExportCore and Packages/HealthExportUI
+# currently have no remote Swift package dependencies. Add a `swift` entry when remote deps are introduced.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      actions-minor-and-patch:
+        update-types:
+          - minor
+          - patch
