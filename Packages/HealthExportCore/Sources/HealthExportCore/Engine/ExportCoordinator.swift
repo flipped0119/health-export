@@ -36,25 +36,28 @@ public protocol AnchorStore: Sendable {
 /// Delivers serialized health export bytes to an external target (REST, Home Assistant, MQTT, File).
 public protocol ExportDestination: Sendable {
     func send(
-        _ serialized: SerializedExport,
+        _ payload: PreparedDeliveryPayload,
         for automation: ExportAutomation
     ) async throws
 }
 
-/// Coordinates fetch -> serialize -> deliver -> commit anchor atomically per automation.
+/// Coordinates fetch -> project -> serialize -> deliver -> commit anchor atomically per automation.
 public actor ExportCoordinator {
     private let dataSource: any HealthDataSource
     private let anchorStore: any AnchorStore
     private let clock: @Sendable () -> Date
+    private let maxScanPages: Int
 
     public init(
         dataSource: any HealthDataSource,
         anchorStore: any AnchorStore,
-        clock: @escaping @Sendable () -> Date = { Date() }
+        clock: @escaping @Sendable () -> Date = { Date() },
+        maxScanPages: Int = 100
     ) {
         self.dataSource = dataSource
         self.anchorStore = anchorStore
         self.clock = clock
+        self.maxScanPages = max(1, maxScanPages)
     }
 
     public func run(
@@ -63,49 +66,90 @@ public actor ExportCoordinator {
     ) async -> ExportRunResult {
         let startedAt = clock()
         do {
-            let previousAnchor = await anchorStore.anchor(for: automation.id)
-            let batch = try await dataSource.fetchBatch(for: automation, since: previousAnchor)
+            let committedAnchor = await anchorStore.anchor(for: automation.id)
+            var scanAnchor = committedAnchor
+            var visitedAnchors: Set<Data> = committedAnchor.map { [$0.rawValue] } ?? []
+            var skippedFilteredBatch = false
+            var scannedPages = 0
 
-            if batch.payload.isEmpty {
+            while scannedPages < maxScanPages {
+                try Task.checkCancellation()
+                scannedPages += 1
+                let batch = try await dataSource.fetchBatch(for: automation, since: scanAnchor)
+
+                if batch.payload.isEmpty {
+                    if !skippedFilteredBatch {
+                        if let nextAnchor = batch.nextAnchor {
+                            try await anchorStore.save(anchor: nextAnchor, for: automation.id)
+                        }
+                        return ExportRunResult(
+                            automationID: automation.id,
+                            startedAt: startedAt,
+                            finishedAt: clock(),
+                            status: .skippedEmpty
+                        )
+                    }
+                    guard let nextAnchor = batch.nextAnchor, visitedAnchors.insert(nextAnchor.rawValue).inserted else {
+                        return ExportRunResult(
+                            automationID: automation.id,
+                            startedAt: startedAt,
+                            finishedAt: clock(),
+                            status: .skippedEmpty
+                        )
+                    }
+                    scanAnchor = nextAnchor
+                    continue
+                }
+
+                guard let prepared = try ExportPayloadPreparer.prepare(payload: batch.payload, for: automation) else {
+                    // A selection change may make this batch deliverable later.
+                    // Keep the committed anchor intact while scanning subsequent pages.
+                    skippedFilteredBatch = true
+                    guard let nextAnchor = batch.nextAnchor, visitedAnchors.insert(nextAnchor.rawValue).inserted else {
+                        return ExportRunResult(
+                            automationID: automation.id,
+                            startedAt: startedAt,
+                            finishedAt: clock(),
+                            status: .skippedEmpty
+                        )
+                    }
+                    scanAnchor = nextAnchor
+                    continue
+                }
+
+                try await destination.send(prepared, for: automation)
+
+                // Invariant: commit anchor ONLY after destination confirms delivery.
                 if let nextAnchor = batch.nextAnchor {
                     try await anchorStore.save(anchor: nextAnchor, for: automation.id)
                 }
+
                 return ExportRunResult(
                     automationID: automation.id,
                     startedAt: startedAt,
                     finishedAt: clock(),
-                    status: .skippedEmpty
+                    status: .succeeded,
+                    metricPointCount: prepared.metricPointCount,
+                    workoutCount: prepared.workoutCount,
+                    bytesSent: prepared.serialized.data.count
                 )
             }
 
-            let serialized = try HealthExportSerializer.serialize(
-                batch.payload,
-                format: automation.format
-            )
-            try await destination.send(serialized, for: automation)
-
-            // Invariant: commit anchor ONLY after destination confirms delivery.
-            if let nextAnchor = batch.nextAnchor {
-                try await anchorStore.save(anchor: nextAnchor, for: automation.id)
-            }
-
-            let metricPoints = batch.payload.data.metrics.reduce(0) { $0 + $1.data.count }
             return ExportRunResult(
                 automationID: automation.id,
                 startedAt: startedAt,
                 finishedAt: clock(),
-                status: .succeeded,
-                metricPointCount: metricPoints,
-                workoutCount: batch.payload.data.workouts.count,
-                bytesSent: serialized.data.count
+                status: .skippedEmpty
             )
         } catch {
+            let code = ExportErrorSanitizer.classify(error)
             return ExportRunResult(
                 automationID: automation.id,
                 startedAt: startedAt,
                 finishedAt: clock(),
                 status: .failed,
-                errorMessage: String(describing: error)
+                errorCode: code,
+                errorMessage: code.safeSummary
             )
         }
     }

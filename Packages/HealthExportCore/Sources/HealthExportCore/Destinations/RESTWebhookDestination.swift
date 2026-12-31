@@ -1,29 +1,14 @@
 import Foundation
 
 public enum RESTDestinationError: Error, Sendable, Equatable {
+    case payloadAutomationMismatch
     case missingOrInvalidURL
     case unsupportedURLScheme(String)
+    case urlUserinfoNotAllowed
+    case reservedHeaderNotAllowed(String)
+    case missingCredential
+    case credentialUnavailable
     case httpFailure(statusCode: Int)
-}
-
-public protocol HTTPTransport: Sendable {
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
-}
-
-public struct URLSessionHTTPTransport: HTTPTransport {
-    private let session: URLSession
-
-    public init(session: URLSession = .shared) {
-        self.session = session
-    }
-
-    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
-        }
-        return (data, httpResponse)
-    }
 }
 
 public protocol CredentialProvider: Sendable {
@@ -42,7 +27,7 @@ public struct RESTWebhookDestination: ExportDestination {
     private let timeoutInterval: TimeInterval
 
     public init(
-        transport: any HTTPTransport = URLSessionHTTPTransport(),
+        transport: any HTTPTransport = URLSessionHTTPTransport.makeDefault(),
         credentials: any CredentialProvider = NoopCredentialProvider(),
         extraHeaders: [String: String] = [:],
         timeoutInterval: TimeInterval = 30
@@ -53,33 +38,30 @@ public struct RESTWebhookDestination: ExportDestination {
         self.timeoutInterval = timeoutInterval
     }
 
-    public func send(
-        _ serialized: SerializedExport,
-        for automation: ExportAutomation
-    ) async throws {
-        guard
-            let rawURL = automation.endpointURL,
-            let url = URL(string: rawURL),
-            let scheme = url.scheme?.lowercased(),
-            url.host != nil
-        else {
-            throw RESTDestinationError.missingOrInvalidURL
+    public func send(_ payload: PreparedDeliveryPayload, for automation: ExportAutomation) async throws {
+        guard payload.matches(automation) else {
+            throw RESTDestinationError.payloadAutomationMismatch
         }
-        guard scheme == "https" || scheme == "http" else {
-            throw RESTDestinationError.unsupportedURLScheme(scheme)
-        }
-
+        let url = try validatedURL(automation.endpointURL)
         var request = URLRequest(url: url, timeoutInterval: timeoutInterval)
         request.httpMethod = "POST"
-        request.httpBody = serialized.data
-        request.setValue(serialized.contentType, forHTTPHeaderField: "Content-Type")
-        for (key, value) in extraHeaders {
+        request.httpBody = payload.serialized.data
+        request.setValue(payload.serialized.contentType, forHTTPHeaderField: "Content-Type")
+        for key in extraHeaders.keys.sorted() {
+            let normalized = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard
+                !normalized.isEmpty,
+                !["authorization", "content-type", "idempotency-key"].contains(normalized),
+                key.rangeOfCharacter(from: .newlines) == nil,
+                let value = extraHeaders[key],
+                value.rangeOfCharacter(from: .newlines) == nil
+            else {
+                throw RESTDestinationError.reservedHeaderNotAllowed(key)
+            }
             request.setValue(value, forHTTPHeaderField: key)
         }
-        if let ref = automation.credentialRef,
-           let token = try await credentials.bearerToken(for: ref),
-           !token.isEmpty
-        {
+        if let ref = automation.credentialRef {
+            let token = try await validatedToken(for: ref)
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 
@@ -87,5 +69,49 @@ public struct RESTWebhookDestination: ExportDestination {
         guard (200 ..< 300).contains(response.statusCode) else {
             throw RESTDestinationError.httpFailure(statusCode: response.statusCode)
         }
+    }
+
+    private func validatedURL(_ rawURL: String?) throws -> URL {
+        guard
+            let rawURL,
+            let url = URL(string: rawURL),
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+            let scheme = url.scheme?.lowercased()
+        else {
+            throw RESTDestinationError.missingOrInvalidURL
+        }
+        guard scheme == "https" else {
+            throw RESTDestinationError.unsupportedURLScheme(scheme)
+        }
+        guard
+            url.user == nil, url.password == nil,
+            components.percentEncodedUser == nil, components.percentEncodedPassword == nil
+        else {
+            throw RESTDestinationError.urlUserinfoNotAllowed
+        }
+        guard let host = url.host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw RESTDestinationError.missingOrInvalidURL
+        }
+        return url
+    }
+
+    private func validatedToken(for ref: String) async throws -> String {
+        guard !ref.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw RESTDestinationError.missingCredential
+        }
+        let token: String?
+        do {
+            token = try await credentials.bearerToken(for: ref)
+        } catch {
+            throw RESTDestinationError.credentialUnavailable
+        }
+        guard
+            let token,
+            !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            token.rangeOfCharacter(from: .newlines) == nil
+        else {
+            throw RESTDestinationError.missingCredential
+        }
+        return token
     }
 }
