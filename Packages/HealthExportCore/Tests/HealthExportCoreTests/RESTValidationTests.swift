@@ -77,6 +77,52 @@ struct RESTValidationTests {
         }
     }
 
+    @Test("A prepared payload cannot be redirected to a different destination target or credential")
+    func rejectsMismatchedDeliveryTarget() async throws {
+        let automation = ExportAutomation(
+            name: "Webhook",
+            destinationKind: .restAPI,
+            endpointURL: "https://example.com/ingest",
+            credentialRef: "cred-primary",
+            metricIdentifiers: ["heart_rate"],
+            includeWorkouts: false
+        )
+        let point = HealthMetricPoint(date: Date(), qty: 72)
+        let source = HealthExportPayload(metrics: [HealthMetricSeries(name: "heart_rate", units: "count/min", data: [point])])
+        let prepared = try #require(try ExportPayloadPreparer.prepare(payload: source, for: automation))
+        let transport = CountingTransport()
+        let destination = RESTWebhookDestination(transport: transport, credentials: UnavailableCredentials())
+
+        var differentEndpoint = automation
+        differentEndpoint.endpointURL = "https://other.example.com/ingest"
+        var clearedEndpoint = automation
+        clearedEndpoint.endpointURL = nil
+        var differentKind = automation
+        differentKind.destinationKind = .homeAssistant
+        var differentCredential = automation
+        differentCredential.credentialRef = "cred-secondary"
+        var clearedCredential = automation
+        clearedCredential.credentialRef = nil
+
+        for changed in [differentEndpoint, clearedEndpoint, differentKind, differentCredential, clearedCredential] {
+            await #expect(throws: RESTDestinationError.payloadAutomationMismatch) {
+                try await destination.send(prepared, for: changed)
+            }
+            #expect(await transport.calls == 0)
+        }
+
+        // Re-preparing for the updated target allows delivery to proceed to transport.
+        var retargeted = differentEndpoint
+        retargeted.credentialRef = nil
+        let reprepared = try #require(try ExportPayloadPreparer.prepare(payload: source, for: retargeted))
+        let retargetedTransport = CountingTransport()
+        let retargetedDestination = RESTWebhookDestination(transport: retargetedTransport)
+        await #expect(throws: URLError(.cancelled)) {
+            try await retargetedDestination.send(reprepared, for: retargeted)
+        }
+        #expect(await retargetedTransport.calls == 1)
+    }
+
     @Test("Credential failures stop delivery")
     func credentials() async {
         let tokens: [String?] = [nil, "", "  \n\t", "a\rb", "a\nb", "a\r\nb"]

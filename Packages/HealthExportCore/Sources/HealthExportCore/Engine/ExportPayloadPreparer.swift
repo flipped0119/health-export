@@ -8,6 +8,9 @@ public struct PreparedDeliveryPayload: Sendable, Equatable {
     struct DeliveryPolicy: Equatable, Sendable {
         let automationID: UUID
         let format: ExportFormat
+        let destinationKind: ExportDestinationKind
+        let endpointURL: String?
+        let credentialRef: String?
         let metricIdentifiers: Set<String>
         let includeWorkouts: Bool
         let includeWorkoutRoutes: Bool
@@ -15,6 +18,9 @@ public struct PreparedDeliveryPayload: Sendable, Equatable {
         init(_ automation: ExportAutomation) {
             automationID = automation.id
             format = automation.format
+            destinationKind = automation.destinationKind
+            endpointURL = automation.endpointURL
+            credentialRef = automation.credentialRef
             metricIdentifiers = Set(automation.metricIdentifiers)
             includeWorkouts = automation.includeWorkouts
             includeWorkoutRoutes = automation.includeWorkoutRoutes
@@ -23,14 +29,14 @@ public struct PreparedDeliveryPayload: Sendable, Equatable {
 
     private let policy: DeliveryPolicy
 
-    internal init(serialized: SerializedExport, metricPointCount: Int, workoutCount: Int, automation: ExportAutomation) {
+    init(serialized: SerializedExport, metricPointCount: Int, workoutCount: Int, automation: ExportAutomation) {
         policy = DeliveryPolicy(automation)
         self.serialized = serialized
         self.metricPointCount = metricPointCount
         self.workoutCount = workoutCount
     }
 
-    internal func matches(_ automation: ExportAutomation) -> Bool {
+    func matches(_ automation: ExportAutomation) -> Bool {
         policy == DeliveryPolicy(automation)
     }
 }

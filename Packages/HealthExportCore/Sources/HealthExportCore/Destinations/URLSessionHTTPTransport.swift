@@ -27,7 +27,7 @@ public struct URLSessionHTTPTransport: HTTPTransport {
         return URLSessionHTTPTransport(session: URLSession(configuration: configuration))
     }
 
-    // URLSession returns a snapshot, so callers cannot change the live session's policy.
+    /// URLSession returns a snapshot, so callers cannot change the live session's policy.
     var configuration: URLSessionConfiguration { session.configuration }
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
