@@ -136,15 +136,68 @@ verify_release_settings() {
       return 1
     fi
     # Xcode omits empty compilation conditions. CONFIGURATION confirms the loaded settings.
-    if ! awk '
-      /^[[:space:]]*CONFIGURATION[[:space:]]*=[[:space:]]*Release[[:space:]]*$/ { release = 1 }
-      /^[[:space:]]*SWIFT_ACTIVE_COMPILATION_CONDITIONS[[:space:]]*=/ {
-        sub(/^[^=]*=/, "")
-        if ($0 ~ /(^|[^[:alnum:]_])DEBUG([^[:alnum:]_]|$)/) debug = 1
-      }
-      END { exit (!release || debug) }
-    ' <<< "$settings"; then
-      echo "ERROR: $target missing CONFIGURATION = Release or SWIFT_ACTIVE_COMPILATION_CONDITIONS contains DEBUG" >&2
+    if ! python3 -c '
+import shlex, sys
+
+def defines_debug(flags):
+    for index, token in enumerate(flags):
+        if token == "-DDEBUG":
+            return True
+        if token == "-D" and index + 1 < len(flags) and flags[index + 1] == "DEBUG":
+            return True
+    return False
+
+def other_swift_flags_define_debug(value):
+    tokens = shlex.split(value)
+    driver, frontend = [], []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "-Xfrontend":
+            if index + 1 < len(tokens):
+                frontend.append(tokens[index + 1])
+            index += 2
+        elif token in ("-Xcc", "-Xlinker", "-Xllvm", "-Xclang-linker"):
+            index += 2
+        elif token == "-D":
+            driver.extend(tokens[index:index + 2])
+            index += 2
+        else:
+            driver.append(token)
+            index += 1
+    return defines_debug(driver) or defines_debug(frontend)
+
+target = sys.argv[1]
+configurations = set()
+errors = []
+for raw_line in sys.stdin:
+    line = raw_line.strip()
+    if "=" not in line:
+        continue
+    key, value = line.split("=", 1)
+    key, value = key.strip(), value.strip()
+    if key == "CONFIGURATION":
+        configurations.add(value)
+    elif key == "SWIFT_ACTIVE_COMPILATION_CONDITIONS":
+        try:
+            conditions = shlex.split(value)
+        except ValueError as err:
+            errors.append(f"invalid SWIFT_ACTIVE_COMPILATION_CONDITIONS: {err}")
+            continue
+        if "DEBUG" in conditions:
+            errors.append("SWIFT_ACTIVE_COMPILATION_CONDITIONS contains DEBUG")
+    elif key == "OTHER_SWIFT_FLAGS":
+        try:
+            if other_swift_flags_define_debug(value):
+                errors.append("OTHER_SWIFT_FLAGS defines DEBUG")
+        except ValueError as err:
+            errors.append(f"invalid OTHER_SWIFT_FLAGS: {err}")
+if configurations != {"Release"}:
+    errors.insert(0, "missing CONFIGURATION = Release")
+if errors:
+    print(f"ERROR: {target}: " + "; ".join(errors), file=sys.stderr)
+    sys.exit(1)
+' "$target" <<< "$settings"; then
       return 1
     fi
     echo "OK: $target Release compilation conditions verified"
