@@ -19,6 +19,7 @@ resolve_jobs() {
 JOBS="$(resolve_jobs)"
 
 bash "$ROOT_DIR/ci/check_engineering_guards.sh"
+python3 -m unittest discover -s "$ROOT_DIR/ci/tests"
 
 SWIFT_ARGS=()
 if swift test --help 2>&1 | grep -q -- "--build-system"; then
@@ -38,11 +39,11 @@ fi
 for pkg in "$ROOT_DIR"/Packages/*; do
   if [[ -f "$pkg/Package.swift" ]]; then
     # SwiftUI 宏插件只随完整 Xcode 提供；仅装 Command Line Tools 时跳过 UI 包（CI 用 Xcode 会跑）。
-    if grep -rqs '^import SwiftUI' "$pkg/Sources" && [[ "$(xcode-select -p 2>/dev/null)" == *CommandLineTools* ]]; then
-      echo "==> SKIP $(basename "$pkg"): needs full Xcode for SwiftUI macros"
+    pkg_name="$(basename "$pkg")"
+    if [[ "$pkg_name" == HealthExportUI && "$(xcode-select -p 2>/dev/null)" == *CommandLineTools* ]]; then
+      echo "==> SKIP $pkg_name: needs full Xcode for SwiftUI macros"
       continue
     fi
-    pkg_name="$(basename "$pkg")"
     extra_args=()
     if [[ -n "${SWIFT_SCRATCH_ROOT:-}" ]]; then
       extra_args+=(--scratch-path "$SWIFT_SCRATCH_ROOT/$pkg_name")

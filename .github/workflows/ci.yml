@@ -38,11 +38,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -m py_compile ci/engineering_guards.py ci/tests/test_engineering_guards.py ci/tests/test_release_settings.py
+      - run: python3 -m unittest discover -s ci/tests
       - run: bash ci/check_engineering_guards.sh
       - name: Validate .dev.json and CI scripts syntax
         run: |
           python3 -c 'import json, pathlib; cfg = json.loads(pathlib.Path(".dev.json").read_text()); assert "build" in cfg and "test" in cfg and "lint" in cfg'
-          bash -n ci/dev.sh ci/run_all_tests.sh ci/check_engineering_guards.sh
+          for script in ci/dev.sh ci/run_all_tests.sh ci/check_engineering_guards.sh; do
+            bash -n "$script"
+          done
 
   lint:
     name: SwiftFormat lint
@@ -65,7 +69,7 @@ jobs:
     name: Swift tests & unsigned Apple builds
     needs: guards
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Configure Xcode & shared build cache paths
@@ -93,3 +97,11 @@ jobs:
         run: |
           set -o pipefail
           bash ci/dev.sh build-watch | tail -n 120
+      - name: Build unsigned Release apps
+        run: |
+          set -eo pipefail
+          BUILD_CONFIGURATION=Release bash ci/dev.sh build | tail -n 120
+          BUILD_CONFIGURATION=Release bash ci/dev.sh build-ios | tail -n 120
+          BUILD_CONFIGURATION=Release bash ci/dev.sh build-watch | tail -n 120
+      - name: Verify Release compilation conditions
+        run: bash ci/dev.sh verify-release-settings
